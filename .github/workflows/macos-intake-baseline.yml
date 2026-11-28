@@ -1,0 +1,50 @@
+name: macOS intake reader, failing-test baseline
+
+# The six tests that fail on macOS at storytold/pdfcraft#8482's head, run at that head and at its
+# merge base with upstream main, on the same runner image, with their output, to tell whether
+# the PR or the platform causes them. Nothing is built or published.
+on:
+  push:
+    branches: [ci/macos-intake-baseline]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-intake-baseline
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref:
+          - 6e910675c68dd5092e889065cfe8d0274c1b2742 # merge base with upstream main
+          - fb1b5b061cf343d37992efe9edf3671239c82e3c # PR head
+    name: six tests at ${{ matrix.ref }}
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+      RUST_BACKTRACE: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          rustup default 1.99.1
+          test "$(git rev-parse HEAD)" = "${{ matrix.ref }}"
+      - name: OCR models
+        run: cargo xtask models
+      - name: engine
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p pdfcraft-engine --lib -- --nocapture the_first_and_last_letters_of_a_line_are_read preprocessing_flags_flow_through_the_job native_text_only_ignores_comments_but_not_page_text recognize_text_reads_a_picture_on_a_page_that_has_text
+      - name: automation
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p pdfcraft-automation --test it -- --nocapture a_metadata_preservation_error_keeps_the_pdf_and_unsaved_edit batch_ocr_uses_existing_models_or_reports_the_missing_models_per_file
