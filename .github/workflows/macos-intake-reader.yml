@@ -1,6 +1,6 @@
 name: macOS intake reader
 
-# Builds and tests the exemplar intake reader (storytold/pdfcraft#8482, head READER_SHA) on macOS
+# Builds and tests the exemplar intake reader (storytold/pdfcraft#8482, READER_SHA on its head branch) on macOS
 # for LitigusAI, which runs pdfcraft-cli to read PDFs. The build checks out READER_SHA itself, not
 # this branch's tip, so the binary is that commit's code; this branch adds only this file and the
 # smoke scripts. Each check runs even when an earlier one failed (each failure still fails the job),
@@ -18,10 +18,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  READER_SHA: fb1b5b061cf343d37992efe9edf3671239c82e3c
+  READER_SHA: 8a181eb9b1f14cbf94bc18101df739848ae5456a
   RUST_TOOLCHAIN: "1.99.1"
   MACOSX_DEPLOYMENT_TARGET: "11.0"
-  PDFCRAFT_BUILD_LABEL: intake.fb1b5b0
+  PDFCRAFT_BUILD_LABEL: intake.8a181eb
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: "0"
 
