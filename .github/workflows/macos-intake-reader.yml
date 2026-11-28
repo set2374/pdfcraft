@@ -3,7 +3,8 @@ name: macOS intake reader
 # Builds and tests the exemplar intake reader (storytold/pdfcraft#8482, head READER_SHA) on macOS
 # for LitigusAI, which runs pdfcraft-cli to read PDFs. The build checks out READER_SHA itself, not
 # this branch's tip, so the binary is that commit's code; this branch adds only this file and the
-# smoke scripts. Not a release: the CLI is labelled, ad-hoc signed and not notarized.
+# smoke scripts. Each check runs even when an earlier one failed (each failure still fails the job),
+# so one style or lint finding does not hide the build and test results. Not a release: the CLI is labelled, ad-hoc signed and not notarized.
 on:
   push:
     branches: [ci/macos-intake-reader]
@@ -51,12 +52,16 @@ jobs:
       - name: fmt
         run: cargo fmt --check
       - name: clippy (changed crates)
+        if: ${{ !cancelled() }}
         run: cargo clippy --locked -p pdfcraft-ocr -p pdfcraft-export -p pdfcraft-engine -- -D warnings
       - name: Tests (changed crates and the automation layer the CLI runs)
+        if: ${{ !cancelled() }}
         run: cargo test --locked --no-fail-fast -p pdfcraft-ocr -p pdfcraft-export -p pdfcraft-engine -p pdfcraft-automation
       - name: Release build, both architectures
+        if: ${{ !cancelled() }}
         run: cargo build --release --locked -p pdfcraft-cli --target aarch64-apple-darwin --target x86_64-apple-darwin
       - name: Package
+        if: ${{ !cancelled() }}
         run: |
           . packaging/env.sh
           out="$RUNNER_TEMP/pdfcraft-intake-reader-macos-universal"
@@ -71,12 +76,14 @@ jobs:
           "$out/pdfcraft-cli" --version
           echo "PKG=$out" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && env.PKG != '' }}
         with:
           name: pdfcraft-intake-reader-macos-universal
           path: ${{ env.PKG }}
           retention-days: 7
           if-no-files-found: error
       - name: Intake smoke (arm64)
+        if: ${{ !cancelled() }}
         run: |
           python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install -q pillow
           "$RUNNER_TEMP/venv/bin/python" harness/.github/intake-smoke/make_pdfs.py "$RUNNER_TEMP/pdfs" "/System/Library/Fonts/Supplemental/Times New Roman.ttf"
@@ -86,6 +93,7 @@ jobs:
   x64:
     name: Intake smoke (native Intel host)
     needs: arm64
+    if: ${{ !cancelled() }}
     runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
