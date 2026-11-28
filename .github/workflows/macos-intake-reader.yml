@@ -1,0 +1,109 @@
+name: macOS intake reader
+
+# Builds and tests the exemplar intake reader (storytold/pdfcraft#8482, head READER_SHA) on macOS
+# for LitigusAI, which runs pdfcraft-cli to read PDFs. The build checks out READER_SHA itself, not
+# this branch's tip, so the binary is that commit's code; this branch adds only this file and the
+# smoke scripts. Not a release: the CLI is labelled, ad-hoc signed and not notarized.
+on:
+  push:
+    branches: [ci/macos-intake-reader]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-intake-reader
+  cancel-in-progress: true
+
+env:
+  READER_SHA: fb1b5b061cf343d37992efe9edf3671239c82e3c
+  RUST_TOOLCHAIN: "1.99.1"
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
+  PDFCRAFT_BUILD_LABEL: intake.fb1b5b0
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  arm64:
+    name: Build, test and package (arm64 host, universal CLI)
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.READER_SHA }}
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          path: harness
+          sparse-checkout: .github/intake-smoke
+          persist-credentials: false
+      - name: Exact commit
+        run: test "$(git rev-parse HEAD)" = "$READER_SHA" && uname -m && sw_vers
+      - name: Toolchain
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal -c clippy,rustfmt -t aarch64-apple-darwin,x86_64-apple-darwin
+          rustup default "$RUST_TOOLCHAIN"
+          rustc --version
+      - name: OCR models for the tests
+        run: cargo xtask models
+      - name: fmt
+        run: cargo fmt --check
+      - name: clippy (changed crates)
+        run: cargo clippy --locked -p pdfcraft-ocr -p pdfcraft-export -p pdfcraft-engine -- -D warnings
+      - name: Tests (changed crates and the automation layer the CLI runs)
+        run: cargo test --locked --no-fail-fast -p pdfcraft-ocr -p pdfcraft-export -p pdfcraft-engine -p pdfcraft-automation
+      - name: Release build, both architectures
+        run: cargo build --release --locked -p pdfcraft-cli --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - name: Package
+        run: |
+          . packaging/env.sh
+          out="$RUNNER_TEMP/pdfcraft-intake-reader-macos-universal"
+          mkdir -p "$out"
+          lipo -create -output "$out/pdfcraft-cli" target/aarch64-apple-darwin/release/pdfcraft-cli target/x86_64-apple-darwin/release/pdfcraft-cli
+          lipo -info "$out/pdfcraft-cli"
+          codesign --force --sign - "$out/pdfcraft-cli"
+          stage_models "$out/models"
+          copy_docs "$out"
+          echo "$READER_SHA" > "$out/SOURCE_COMMIT"
+          (cd "$out" && find . -type f ! -name SHA256SUMS | LC_ALL=C sort | xargs shasum -a 256 > SHA256SUMS && cat SHA256SUMS)
+          "$out/pdfcraft-cli" --version
+          echo "PKG=$out" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pdfcraft-intake-reader-macos-universal
+          path: ${{ env.PKG }}
+          retention-days: 7
+          if-no-files-found: error
+      - name: Intake smoke (arm64)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install -q pillow
+          "$RUNNER_TEMP/venv/bin/python" harness/.github/intake-smoke/make_pdfs.py "$RUNNER_TEMP/pdfs" "/System/Library/Fonts/Supplemental/Times New Roman.ttf"
+          "$PKG/pdfcraft-cli" run ocr_status
+          for f in synthetic-text synthetic-scan; do python3 harness/.github/intake-smoke/run_intake.py "$PKG/pdfcraft-cli" "$RUNNER_TEMP/pdfs/$f.pdf" "$RUNNER_TEMP/out"; done
+
+  x64:
+    name: Intake smoke (native Intel host)
+    needs: arm64
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/intake-smoke
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: pdfcraft-intake-reader-macos-universal
+          path: pkg
+      - name: Intake smoke (x86_64)
+        run: |
+          uname -m
+          chmod +x pkg/pdfcraft-cli
+          (cd pkg && shasum -a 256 -c SHA256SUMS)
+          pkg/pdfcraft-cli --version
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install -q pillow
+          "$RUNNER_TEMP/venv/bin/python" .github/intake-smoke/make_pdfs.py "$RUNNER_TEMP/pdfs" "/System/Library/Fonts/Supplemental/Times New Roman.ttf"
+          pkg/pdfcraft-cli run ocr_status
+          for f in synthetic-text synthetic-scan; do python3 .github/intake-smoke/run_intake.py pkg/pdfcraft-cli "$RUNNER_TEMP/pdfs/$f.pdf" "$RUNNER_TEMP/out"; done
