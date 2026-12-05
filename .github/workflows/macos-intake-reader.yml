@@ -18,10 +18,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  READER_SHA: 8a181eb9b1f14cbf94bc18101df739848ae5456a
+  READER_SHA: f35b80158d7585948b06458822aacbc367cb06f9
   RUST_TOOLCHAIN: "1.99.1"
   MACOSX_DEPLOYMENT_TARGET: "11.0"
-  PDFCRAFT_BUILD_LABEL: intake.8a181eb
+  PDFCRAFT_BUILD_LABEL: intake.f35b801
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: "0"
 
@@ -53,10 +53,10 @@ jobs:
         run: cargo fmt --check
       - name: clippy (changed crates)
         if: ${{ !cancelled() }}
-        run: cargo clippy --locked -p pdfcraft-ocr -p pdfcraft-export -p pdfcraft-engine -- -D warnings
+        run: cargo clippy --locked -p pdfcraft-ocr -p pdfcraft-edit -p pdfcraft-export -p pdfcraft-engine -- -D warnings
       - name: Tests (changed crates and the automation layer the CLI runs)
         if: ${{ !cancelled() }}
-        run: cargo test --locked --no-fail-fast -p pdfcraft-ocr -p pdfcraft-export -p pdfcraft-engine -p pdfcraft-automation
+        run: cargo test --locked --no-fail-fast -p pdfcraft-ocr -p pdfcraft-edit -p pdfcraft-export -p pdfcraft-engine -p pdfcraft-automation
       - name: Release build, both architectures
         if: ${{ !cancelled() }}
         run: cargo build --release --locked -p pdfcraft-cli --target aarch64-apple-darwin --target x86_64-apple-darwin
