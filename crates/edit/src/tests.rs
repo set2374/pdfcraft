@@ -6313,6 +6313,27 @@ fn editing_text_keeps_an_overlapping_watermark_and_covered_paragraphs() {
     assert_eq!(listed(&reopen(&ocr)), ["Goodbye world"]);
 }
 
+/// An OCR layer draws every word as a run of its own, sized to fit its box (so a word's size
+/// follows its letters, not the type) and leaves the space between two words as a gap on the page.
+/// Whatever that gap is against the size, two such words stay two words; the pieces of one word
+/// (one per font) touch, and stay one. Words of equal size were run together by the rule that
+/// takes a gap under a fifth of the size for kerning.
+#[test]
+fn ocr_words_stay_apart_whatever_their_size_and_gap() {
+    let read = |content: &str| text::reading_blocks(&text_page(content), 0).unwrap().into_iter().map(|b| b.text).collect::<Vec<_>>().join("|");
+    for size in [6.0_f64, 9.0, 12.0, 20.0, 40.0] {
+        let first = pdfcraft_fonts::helvetica_width("alpha", size);
+        for fraction in [0.02, 0.05, 0.1, 0.15, 0.19, 0.3, 0.5] {
+            let x = 72.0 + first + fraction * size;
+            let words = format!("BT /F1 {size} Tf 3 Tr 1 0 0 1 72 700 Tm (alpha) Tj 1 0 0 1 {x} 700 Tm (beta) Tj ET");
+            assert_eq!(read(&words), "alpha beta", "size {size}, gap {fraction} of it");
+        }
+        let x = 72.0 + pdfcraft_fonts::helvetica_width("al", size);
+        let pieces = format!("BT /F1 {size} Tf 3 Tr 1 0 0 1 72 700 Tm (al) Tj 1 0 0 1 {x} 700 Tm (pha) Tj ET");
+        assert_eq!(read(&pieces), "alpha", "size {size}: runs that touch are one word");
+    }
+}
+
 #[test]
 fn paragraphs_move_and_rewrap_to_a_new_width() {
     let para = "BT /F1 10 Tf 12 TL 100 700 Td (One two three four five six seven) Tj T* (eight nine ten eleven twelve) Tj ET";

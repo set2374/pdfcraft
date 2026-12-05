@@ -616,7 +616,15 @@ fn add_shown(lines: &mut Vec<TextLine>, last: &mut Option<Pen>, s: Shown, stream
     });
     if joins && let Some(l) = lines.last_mut() {
         let gap = last.map_or(0.0, |pen| pen.continues(&s, 0.0).1);
-        let spaced = gap - s.tracking > l.size * s.state.scale.abs() * 0.2 && !l.text.ends_with(' ') && !s.text.starts_with(' ');
+        // An invisible layer (an OCR reading over a scan) sets every word as a run of its own and
+        // sizes each to fit its box, so its "size" follows the word's letters (the x-height of
+        // "cure", the cap height of "court") and says nothing about the space between two words:
+        // a fraction of it passes a real word gap as a kern. Any gap between such runs is a word
+        // boundary; the runs of one word (one per font) touch. A layer of single glyphs keeps the
+        // size rule: a gap between those is a letter gap more often than a word gap.
+        let words = s.state.render_mode == 3 && (s.text.chars().count() > 1 || l.runs.last().is_some_and(|(text, _, _)| text.chars().count() > 1));
+        let wide = if words { gap > l.size * 0.01 } else { gap - s.tracking > l.size * s.state.scale.abs() * 0.2 };
+        let spaced = wide && !l.text.ends_with(' ') && !s.text.starts_with(' ');
         if spaced {
             l.text.push(' ');
         }
