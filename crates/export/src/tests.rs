@@ -1232,13 +1232,72 @@ fn caption_indents_and_line_spacing_survive_the_export() {
         space_around: [false; 2],
         kind: ParagraphKind::Caption,
         order: 0,
-        metrics: Metrics { indent_left: 72.0, indent_first: -18.0, line_spacing: 1.5 },
+        metrics: Metrics { indent_left: 72.0, indent_first: -18.0, line_spacing: 1.5, centred: false },
     };
     let doc = craft_docx::read(&docx(&[typed_page(vec![caption])], "Caption")).unwrap();
     let para = body_paragraphs(&doc).first().copied().expect("the caption is one paragraph");
     assert_eq!(para.props.indent_left, Some(72.0), "the caption keeps its indent");
     assert_eq!(para.props.indent_first, Some(-18.0), "and its hanging first line");
     assert_eq!(para.props.line_spacing, Some(craft_wordmodel::props::LineSpacing::Multiple(1.5)), "and its spacing");
+}
+
+/// A caption of a scanned page that the synthesizer set in two columns is one table row of two
+/// cells, in the place of its first line, each cell holding its own lines in order; the lines
+/// around it stay paragraphs.
+#[test]
+fn a_caption_in_two_columns_is_a_one_row_table_in_its_place() {
+    let column = |text: &str, x: f64, top: f64, order: usize| Block {
+        rect: [x, top, x + 150.0, top + 12.0],
+        order,
+        ..typed_block(ParagraphKind::CaptionColumn, text, 0.0)
+    };
+    let body =
+        |text: &str, top: f64, order: usize| Block { rect: [72.0, top, 500.0, top + 12.0], order, ..typed_block(ParagraphKind::Body, text, 0.0) };
+    let page = Page {
+        ocr: true,
+        ..typed_page(vec![
+            body("Preamble line", 72.0, 0),
+            column("PARTY ONE", 72.0, 113.0, 1),
+            column("PARTY TWO", 72.0, 128.0, 2),
+            column("PARTY THREE", 72.0, 156.0, 3),
+            column("TITLE ONE", 338.0, 113.0, 4),
+            column("TITLE TWO", 338.0, 153.0, 5),
+            body("After the caption", 314.0, 6),
+        ])
+    };
+    let bytes = docx(std::slice::from_ref(&page), "Caption");
+    let tables = docx_tables(&bytes);
+    assert_eq!(tables.len(), 1, "one table");
+    assert_eq!(tables[0].rows.len(), 1, "one row");
+    assert_eq!(tables[0].rows[0].cells.len(), 2, "two cells");
+    let xml = part(&bytes, "word/document.xml");
+    let at = |s: &str| xml.find(s).unwrap_or_else(|| panic!("{s} missing in {xml}"));
+    assert!(at("Preamble line") < at("<w:tbl>") && at("<w:tbl>") < at("PARTY ONE"), "{xml}");
+    let in_order = ["PARTY ONE", "PARTY TWO", "PARTY THREE", "TITLE ONE", "TITLE TWO", "After the caption"];
+    assert!(in_order.windows(2).all(|pair| at(pair[0]) < at(pair[1])), "left column, then right, then the body: {xml}");
+    // Lines that do not stand in two columns make no table.
+    let single = Page {
+        ocr: true,
+        ..typed_page(vec![
+            Block { order: 0, ..typed_block(ParagraphKind::CaptionColumn, "ONLY ONE", 100.0) },
+            Block { order: 1, ..typed_block(ParagraphKind::CaptionColumn, "ONLY TWO", 120.0) },
+        ])
+    };
+    assert!(docx_tables(&docx(std::slice::from_ref(&single), "Caption")).is_empty());
+}
+
+/// A heading the synthesizer found centred is set centred in Word, and one at the margin is not.
+#[test]
+fn a_centred_heading_is_centred_in_word() {
+    let centred = Block {
+        metrics: Metrics { centred: true, ..Metrics::default() },
+        ..typed_block(ParagraphKind::SectionHeading { level: 2 }, "ARGUMENT", 700.0)
+    };
+    let margin = typed_block(ParagraphKind::SectionHeading { level: 3 }, "THE FACTS", 680.0);
+    let xml = part(&docx(&[typed_page(vec![centred])], "Heading"), "word/document.xml");
+    assert!(xml.contains("<w:jc w:val=\"center\"/>"), "{xml}");
+    let xml = part(&docx(&[typed_page(vec![margin])], "Heading"), "word/document.xml");
+    assert!(!xml.contains("<w:jc "), "{xml}");
 }
 
 /// #1595: Markdown gets the headings, paragraphs and a rule between pages, in reading order;

@@ -34,6 +34,9 @@ pub enum RegionKind {
     ListItem,
     /// The party/caption block at the top of a legal page.
     Caption,
+    /// A line of a caption set in two columns, the parties at the left and the index number and
+    /// title of the paper at the right ([`caption_columns`] says which lines).
+    CaptionColumn,
     /// A signature block: a `Dated:`, `Sworn to` or `By:` line.
     Signature,
     /// An exhibit label or the region an exhibit label heads.
@@ -113,6 +116,58 @@ pub fn analyze_page(words: &[Word], page_size: (f32, f32), previous: Option<&[Re
         .enumerate()
         .map(|(order, (lines, rect))| Region { kind: classify(&lines, rect, height, previous), rect, lines, order })
         .collect()
+}
+
+/// The lines of a caption set in two columns: the parties on the left and the index number and
+/// the paper's title on the right, which court papers set as the two cells of a table.
+///
+/// `lines` are a page's lines in reading order, a two-column block's left column read to its end
+/// and then its right one (see `reading_order`), and `kinds` what each was found to be. The right
+/// column starts where a line stands higher than the one before it, in the top of the page, after
+/// lines classified as caption. It runs on while the lines start at its left edge. The left column
+/// is the lines before it that end before the gutter (the right column's left edge) and start no
+/// higher than the right column does: a court's name above them runs across the gutter or stands
+/// higher. Returns the indices of the left column and then the right one; none when the page has
+/// no such pair of columns.
+pub fn caption_columns(lines: &[Line], kinds: &[RegionKind], page_height: f32) -> Vec<usize> {
+    let rects: Vec<Rect> = lines.iter().map(line_rect).collect();
+    let Some(limit) = page_height_limit(page_height) else { return Vec::new() };
+    let jump = (1..rects.len()).find(|&i| match (rects.get(i), rects.get(i - 1)) {
+        (Some(line), Some(before)) => line.top < before.top - 0.5 * line.height(),
+        _ => false,
+    });
+    let Some(start) = jump else { return Vec::new() };
+    let (Some(first), Some(before)) = (rects.get(start), rects.get(start - 1)) else { return Vec::new() };
+    let after_caption = kinds.iter().take(start).any(|kind| *kind == RegionKind::Caption);
+    if !after_caption || first.top > limit || first.left <= before.left {
+        return Vec::new();
+    }
+    let slack = 0.5 * first.height();
+    let mut right = vec![start];
+    for index in start + 1..rects.len() {
+        let Some((line, previous)) = rects.get(index).zip(rects.get(index - 1)) else { break };
+        if line.left < first.left - slack || line.top < previous.top - 0.5 * line.height() {
+            break;
+        }
+        right.push(index);
+    }
+    let gutter = right.iter().filter_map(|&i| rects.get(i)).map(|line| line.left).fold(first.left, f32::min);
+    let mut left = Vec::new();
+    for index in (0..start).rev() {
+        let Some(line) = rects.get(index) else { break };
+        if line.right > gutter + slack || line.top < first.top - slack {
+            break;
+        }
+        left.push(index);
+    }
+    left.reverse();
+    if left.is_empty() { Vec::new() } else { left.into_iter().chain(right).collect() }
+}
+
+/// The lowest `top` a caption starts at: [`CAPTION_TOP`] of the page's height, `None` for a height
+/// that cannot say.
+fn page_height_limit(page_height: f32) -> Option<f32> {
+    (page_height.is_finite() && page_height > 0.0).then(|| CAPTION_TOP * page_height)
 }
 
 /// The page's height when it is a usable measurement (`None` for a zero, negative or non-finite
@@ -493,5 +548,55 @@ mod tests {
     fn an_empty_page_has_no_regions() {
         assert!(analyze_page(&[], (612.0, 792.0), None).is_empty());
         assert!(analyze_page(&[], (0.0, 0.0), None).is_empty());
+    }
+
+    /// The lines of a page, one per `(text, left, top)`.
+    fn lines_of(rows: &[(&str, f32, f32)]) -> Vec<Line> {
+        rows.iter().map(|&(text, left, top)| Line { words: words_at(text, left, top, 12.0) }).collect()
+    }
+
+    /// A caption's rows in reading order: the court across the page, the parties down the left,
+    /// the index number and title down the right, the body.
+    fn caption_rows(gutter: f32, shift: f32) -> Vec<(&'static str, f32, f32)> {
+        vec![
+            ("SUPREME COURT OF THE STATE OF NEW YORK", 72.0, 72.0 + shift),
+            ("COUNTY OF NEW YORK", 72.0, 86.0 + shift),
+            ("JOHN DOE,", 72.0, 113.0 + shift),
+            ("Plaintiff,", 140.0, 128.0 + shift),
+            ("- against -", 100.0, 156.0 + shift),
+            ("JANE ROE,", 72.0, 170.0 + shift),
+            ("Index No. 123456", gutter, 113.0 + shift),
+            ("MOTION TO DISMISS", gutter, 153.0 + shift),
+            ("Body text follows the caption here and runs across the page", 100.0, 314.0 + shift),
+        ]
+    }
+
+    fn caption_kinds() -> Vec<RegionKind> {
+        let mut kinds = vec![RegionKind::Caption; 6];
+        kinds.extend([RegionKind::Text; 3]);
+        kinds
+    }
+
+    /// A caption in two columns, wherever its gutter is: the parties and the title are the lines of
+    /// its two cells, and the court above them, the county and the body are not.
+    #[test]
+    fn a_caption_in_two_columns_is_found_wherever_the_gutter_is() {
+        for gutter in [250.0, 300.0, 338.0, 380.0] {
+            let lines = lines_of(&caption_rows(gutter, 0.0));
+            assert_eq!(caption_columns(&lines, &caption_kinds(), 792.0), vec![2, 3, 4, 5, 6, 7], "gutter {gutter}");
+        }
+    }
+
+    /// Without two columns there is no table: a caption in one column, a page with no caption, a
+    /// caption lower than the top of the page, and a page of no known height.
+    #[test]
+    fn a_caption_not_in_two_columns_is_not_a_table() {
+        let column: Vec<(&str, f32, f32)> = caption_rows(338.0, 0.0).into_iter().filter(|row| row.1 < 300.0).collect();
+        assert!(caption_columns(&lines_of(&column), &caption_kinds(), 792.0).is_empty(), "one column");
+        let lines = lines_of(&caption_rows(338.0, 0.0));
+        assert!(caption_columns(&lines, &vec![RegionKind::Text; 9], 792.0).is_empty(), "no caption lines");
+        assert!(caption_columns(&lines_of(&caption_rows(338.0, 400.0)), &caption_kinds(), 792.0).is_empty(), "too low on the page");
+        assert!(caption_columns(&lines, &caption_kinds(), 0.0).is_empty(), "no page height");
+        assert!(caption_columns(&[], &[], 792.0).is_empty());
     }
 }

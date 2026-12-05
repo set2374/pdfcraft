@@ -22,3 +22,22 @@ Root-Cause Review:
 - Fix strategy: repair the source of the order, taking it out of ocrs's chain at the one place it is chosen: down the page and left to right along a row, columns read to their end, a mark beside text read after it.
 - Regression test: the unit tests in crates/ocr/src/reading_order.rs cover any last-line width, three skews, twelve listing orders, a caption, a signature block, three columns, lines leaning into the gutter, marks and numbers, and a permutation property over random and degenerate boxes.
 - Blast radius: the order of words in every OCR layer the reader writes; pages in real multi-column layouts rely on the column rule; the CI run and the five-paper rerun are the check.
+
+## Paragraph spacing, hanging indents, centred headings: `crates/ocr/src/synthesis.rs`
+
+Native-Code-First Review:
+- Need: a scanned paper's paragraphs, left and hanging indents and headings measured the way the page sets them, not by a fixed line gap.
+- Search: crates/ocr/src/synthesis.rs (close, geometry, role_of, assign_levels, Frame::of), crates/export/src/as_word.rs (block_props, paragraph), Cargo.toml and crates/export/Cargo.toml (craft-wordmodel, the pinned dependency at craft-libs rev 0a6e42b80, whose ParaProps.align and Align::Center were read upstream), crates/ocr/src/page_layout.rs (the region kinds and CAPTION_TOP).
+- Native option: the existing synthesis rules are kept and corrected in place (close, geometry, role_of, assign_levels); craft-wordmodel's own Align::Center carries the centring; no new component.
+- Gap: close compares a line gap to a fixed 1.2 line heights, so on a double-spaced page every line is its own paragraph; geometry takes the minimum left edge, so a hanging indent is never measured; a heading needs capitals and enlargement, and no alignment reaches Word.
+- Decision: extend the existing functions (wrap the page's own pitch into Frame, add one field each to Paragraph and Metrics), because each defect is a wrong rule in code that exists.
+- Duplication check: nothing else groups lines, measures indents or marks headings; the caption table is one small function beside the existing table detector, taking only blocks it does not.
+
+Root-Cause Review:
+- Symptom: 354 paragraphs for a 93-paragraph memo, 28 to 30 percent of left indents right against 76 to 82 on text PDFs, hanging list items exported as indented paragraphs, headings written at the margin, and no caption table.
+- Root cause: the underlying rules in synthesis.rs assume single-spaced text: close (a fixed 1.2 line heights) splits every double-spaced line into a paragraph of one line, so a paragraph's indent is that of one line; geometry takes the smallest left edge of the lines so the first line outdented from its wrapped lines is lost; Word gets no alignment at all; the caption's right column is not marked and the table detector needs three aligned rows.
+- Evidence: leftdiff output on the memo shows the six lettered items whose left indent went from 1.96 to 1.52 once their markers were read in order; a count of left-indent misses over the five papers shows the dominant one is a first-line-indented paragraph exported at left 0.5 with no first-line indent; paragraph counts 354, 268, 113, 81, 55 against 93, 111, 43, 25, 30 in the originals; headdiag shows the headings found as Heading 2 and bold but written left where the original centres them.
+- Scope: the class of double-spaced pages and of pages whose list items hang, which court papers are; single-spaced pages keep the old gap rule as well; centring only for headings and point labels.
+- Fix strategy: repair the source rules: the page's own line pitch decides what is close, the wrapped lines decide the left edge, centred position decides alignment and a heading's level from its dress, and a two-column caption becomes the table it is.
+- Regression test: unit tests in synthesis.rs (pitches 18 to 36, hanging 18 to 44, titles in capitals or not, levels by dress), page_layout.rs (gutters 250 to 380, no-table cases) and the export tests (one-row caption table in place, centred heading in Word).
+- Blast radius: every scanned paper's paragraph grouping and indents; the five-paper and two-2011-scan reruns on the hosted build are the check.

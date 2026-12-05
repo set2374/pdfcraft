@@ -11,7 +11,7 @@ use super::as_html::{allowed, language_tag};
 use super::layout::{Image, Item, Page, Run, Table, body_size, items, items_filtered, reading_order};
 use craft_wordmodel::numbering::ListKind;
 use craft_wordmodel::para::{Anchor, Float, ShapeKind, Wrap};
-use craft_wordmodel::props::{Border, BorderStyle, Borders, CellProps, LineSpacing, NumRef, TableProps};
+use craft_wordmodel::props::{Align, Border, BorderStyle, Borders, CellProps, LineSpacing, NumRef, TableProps};
 use craft_wordmodel::{Block, CharProps, Document, InlineObject, ParaProps, Paragraph, PartKind, Rgb, SectionProps, Style, StyleSheet, TextColor};
 use pdfcraft_ocr::ParagraphKind;
 
@@ -297,7 +297,9 @@ impl<'a> Builder<'a> {
             ParagraphKind::HeaderFooterBlock if self.sections => return self.header_footer(runs, sec),
             ParagraphKind::Numbered(_) => list_props(self.numbered, runs),
             ParagraphKind::PointHeading { .. } => list_props(self.points, runs),
-            ParagraphKind::SectionHeading { level } => ParaProps { style: Some(heading_style(level)), ..ParaProps::default() },
+            ParagraphKind::SectionHeading { level } => {
+                ParaProps { style: Some(heading_style(level)), align: block_props(runs).align, ..ParaProps::default() }
+            }
             _ => {
                 let mut props = block_props(runs);
                 // Only body text takes the font-size heading guess: a synthesized paragraph's
@@ -412,6 +414,7 @@ fn block_props(runs: &[Run]) -> ParaProps {
     ParaProps {
         indent_left: indent(m.indent_left),
         indent_first: indent(m.indent_first),
+        align: m.centred.then_some(Align::Center),
         line_spacing: spacing.map(LineSpacing::Multiple),
         ..ParaProps::default()
     }

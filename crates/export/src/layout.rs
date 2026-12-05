@@ -16,11 +16,14 @@ pub struct Metrics {
     /// The distance between the paragraph's line tops divided by its line height: 1.0 is single
     /// spacing and 2.0 double.
     pub line_spacing: f32,
+    /// Whether the paragraph is centred in the text column (a heading court papers set in the
+    /// middle).
+    pub centred: bool,
 }
 
 impl Default for Metrics {
     fn default() -> Self {
-        Metrics { indent_left: 0.0, indent_first: 0.0, line_spacing: 1.0 }
+        Metrics { indent_left: 0.0, indent_first: 0.0, line_spacing: 1.0, centred: false }
     }
 }
 
@@ -626,6 +629,39 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
     (out, consumed)
 }
 
+/// The caption of a scanned page set in two columns, as the table it is: the parties at the left
+/// and the index number and title at the right, one row of two cells, each holding its own lines
+/// in order. The synthesizer marks the lines of such a caption ([`ParagraphKind::CaptionColumn`])
+/// and lists the left column to its end and then the right one, so the right column starts where
+/// a line stands higher than the one before it. Returns the table and the blocks it takes.
+fn caption_table(blocks: &[Block]) -> Option<(Table, Vec<usize>)> {
+    let cells: Vec<(usize, &Block)> =
+        blocks.iter().enumerate().filter(|(_, b)| b.kind == ParagraphKind::CaptionColumn && !b.text.trim().is_empty()).collect();
+    let height = |b: &Block| b.rect[3] - b.rect[1];
+    let split = cells.windows(2).position(|pair| match pair {
+        [(_, before), (_, line)] => line.rect[1] < before.rect[1] - 0.5 * height(line),
+        _ => false,
+    })? + 1;
+    let (left, right) = cells.split_at(split);
+    let text = |side: &[(usize, &Block)]| side.iter().map(|(_, b)| b.text.trim()).collect::<Vec<_>>().join("\n");
+    let cell = |side: &[(usize, &Block)]| {
+        let first = side.first().map(|(_, b)| *b)?;
+        Some(Cell { text: text(side), size: first.size, bold: false, italic: false, color: first.color, span: 1 })
+    };
+    let (left_cell, right_cell) = (cell(left)?, cell(right)?);
+    let leftmost = |side: &[(usize, &Block)]| side.iter().map(|(_, b)| b.rect[0]).fold(f64::MAX, f64::min);
+    let (left_x, right_x) = (leftmost(left), leftmost(right));
+    let all = || cells.iter().map(|(_, b)| b);
+    let rect = [
+        left_x,
+        all().map(|b| b.rect[1]).fold(f64::MAX, f64::min),
+        all().map(|b| b.rect[2]).fold(f64::MIN, f64::max),
+        all().map(|b| b.rect[3]).fold(f64::MIN, f64::max),
+    ];
+    let table = Table { rect, cols: vec![left_x, right_x], rows: vec![vec![left_cell, right_cell]], ruled: None };
+    Some((table, cells.iter().map(|(i, _)| *i).collect()))
+}
+
 /// The dominant text rotation on `page` (in degrees, counterclockwise), weighted by character
 /// count, or `0.0` when the page's text is upright.
 fn page_rotation(page: &Page) -> f64 {
@@ -746,13 +782,20 @@ pub(crate) fn items_filtered(pages: &[Page], keep_image: impl Fn(&Page, &Image) 
         if i > 0 {
             out.push(Item::PageBreak);
         }
-        let (tables, consumed) = tables(&p.blocks, &p.rules);
+        let (tables, mut consumed) = tables(&p.blocks, &p.rules);
+        let caption = caption_table(&p.blocks).filter(|(_, used)| used.iter().all(|i| !consumed.get(*i).copied().unwrap_or(true)));
+        for i in caption.iter().flat_map(|(_, used)| used) {
+            if let Some(taken) = consumed.get_mut(*i) {
+                *taken = true;
+            }
+        }
         // A paragraph sits where its first run does: its other runs follow along its line and the
         // lines it wraps onto.
         // A synthesizer's reading order decides between paragraphs whose boxes sit at one place
         // (`order`); the geometry decides everything else.
         let mut paras = flowing_paragraphs(&p.blocks, &consumed, body);
         paras.sort_by_key(|runs| runs.first().map_or(0, |r| r.block.order));
+        let paras_before: Vec<usize> = paras.iter().map(|runs| runs.first().map_or(0, |r| r.block.order)).collect();
         let mut parts: Vec<([f64; 4], f64, Item)> = paras
             .into_iter()
             .filter_map(|runs| {
@@ -762,6 +805,12 @@ pub(crate) fn items_filtered(pages: &[Page], keep_image: impl Fn(&Page, &Image) 
                 Some(([first.rect[0], first.rect[1], x1, first.rect[3]], first.size, Item::Para(runs, lvl, first.kind)))
             })
             .collect();
+        // The caption sits where its first line did in the producer's reading order.
+        if let Some((table, used)) = caption {
+            let order = used.first().and_then(|i| p.blocks.get(*i)).map_or(0, |b| b.order);
+            let at = if p.ocr { paras_before.iter().take_while(|first| **first < order).count().min(parts.len()) } else { parts.len() };
+            parts.insert(at, (table.rect, body, Item::Table(table)));
+        }
         parts.extend(tables.into_iter().map(|t| (t.rect, body, Item::Table(t))));
         parts.extend(p.images.iter().filter(|im| keep_image(p, im)).map(|im| (im.rect, (im.rect[3] - im.rect[1]).max(body), Item::Img(im))));
         // A synthesized page's paragraphs already carry the engine's reading order: keep it,

@@ -52,6 +52,9 @@ pub enum ParagraphKind {
     SectionHeading { level: u8 },
     /// The party/caption block at the top of a legal page.
     Caption,
+    /// A line of a caption set in two columns: an exporter writes the columns as the cells of a
+    /// table.
+    CaptionColumn,
     /// A signature block: a `Dated:`, `Sworn to` or `By:` line.
     Signature,
     /// An exhibit label, or the region an exhibit label heads.
@@ -80,6 +83,9 @@ pub struct Paragraph {
     /// The distance between the paragraph's line tops divided by its line height: 1.0 is single
     /// spacing and 2.0 double. A one-line paragraph reports 1.0, the spacing it cannot show.
     pub line_spacing: f32,
+    /// Whether the paragraph is centred in the text column: set for the headings and point
+    /// labels that stand there, which court papers centre, and for nothing else.
+    pub centred: bool,
 }
 
 /// A heading's line height relative to the body's: at least this much taller, which is the
@@ -101,6 +107,17 @@ const SHORT_LINE: f32 = 0.75;
 /// Lines more than this many line heights apart are separate paragraphs even when their kinds
 /// would merge (a blank line between them).
 const LINE_GAP: f32 = 1.2;
+
+/// Lines whose tops are no more than this many of the page's own line pitches apart are one
+/// paragraph's: a double-spaced page is a pitch of two lines, and the blank line of a
+/// single-spaced one doubles its pitch, so the page's own spacing, not a fixed gap, says whether
+/// a line is set apart.
+const PITCH_SHARE: f32 = 1.4;
+
+/// A centred line is a title, and not a sentence set in the middle, when it has at most this many
+/// words and is narrower than [`TITLE_WIDTH`] of the column.
+const TITLE_WORDS: usize = 14;
+const TITLE_WIDTH: f32 = 0.7;
 
 /// Synthesizes `regions` — one page's, or a document's in reading order — into paragraphs.
 pub fn synthesize(regions: &[Region]) -> Vec<Paragraph> {
@@ -210,6 +227,10 @@ struct Frame {
     body_height: f32,
     left: f32,
     right: f32,
+    /// How far apart the tops of the flowing text's neighbouring lines are, taken from the lower
+    /// quartile of the steps so a blank line between paragraphs does not set it; 0.0 when the
+    /// page has too few lines to say.
+    pitch: f32,
 }
 
 impl Frame {
@@ -218,11 +239,17 @@ impl Frame {
     fn of(regions: &[&Region], lines: &[Vec<Placed>]) -> Frame {
         let mut body: Vec<&Placed> = Vec::new();
         let mut other: Vec<&Placed> = Vec::new();
+        let mut steps: Vec<f32> = Vec::new();
         for (region, placed) in regions.iter().zip(lines) {
             if matches!(region.kind, RegionKind::Header | RegionKind::Footer) {
                 continue;
             }
             let flowing = matches!(region.kind, RegionKind::Text | RegionKind::ListItem | RegionKind::Table | RegionKind::Other);
+            if flowing {
+                steps.extend(
+                    placed.windows(2).filter_map(|pair| pair.last().zip(pair.first()).map(|(b, a)| b.top - a.top)).filter(|step| *step > 0.0),
+                );
+            }
             for line in placed {
                 other.push(line);
                 if flowing {
@@ -232,10 +259,13 @@ impl Frame {
         }
         let measured = if body.is_empty() { other } else { body };
         let heights: Vec<f32> = measured.iter().map(|line| line.height()).collect();
+        steps.sort_by(f32::total_cmp);
+        let pitch = if steps.len() >= 2 { steps.get(steps.len() / 4).copied().unwrap_or(0.0) } else { 0.0 };
         Frame {
             body_height: median(&heights),
             left: measured.iter().map(|line| line.left).reduce(f32::min).unwrap_or(0.0),
             right: measured.iter().map(|line| line.right).reduce(f32::max).unwrap_or(0.0),
+            pitch,
         }
     }
 
@@ -310,29 +340,46 @@ fn role_of(line: &Placed, frame: &Frame) -> Role {
     if is_exhibit_label(line.text.trim_start()) {
         return Role::Exhibit;
     }
-    if !heading_shaped(&line.text) {
+    if !heading_shaped(&line.text) && !title_shaped(line, frame) {
         return Role::Plain;
     }
     if frame.enlarged(line) && frame.centred(line) { Role::Heading } else { Role::Label }
 }
 
+/// Whether `line` is a title set in the middle of the column: short, narrower than the column,
+/// centred, and no sentence. Court papers centre their headings in the body's own size and mark
+/// them by bold, capitals or underline; the recogniser sees the position, and a left-aligned last
+/// line of a paragraph is never centred.
+fn title_shaped(line: &Placed, frame: &Frame) -> bool {
+    let text = line.text.trim();
+    let words = text.split_whitespace().count();
+    let ends_sentence = text.ends_with(|c: char| matches!(c, '.' | ',' | ';' | ':'));
+    frame.centred(line)
+        && (line.right - line.left) < TITLE_WIDTH * frame.width()
+        && (1..=TITLE_WORDS).contains(&words)
+        && !ends_sentence
+        && text.chars().any(char::is_alphabetic)
+}
+
 /// Whether `line` continues the paragraph `prev` belongs to.
 fn continues(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
     match (role_of(prev, frame), role_of(line, frame)) {
-        (Role::Numbered(_) | Role::Plain, Role::Plain) => !frame.short(prev) && close(prev, line),
+        (Role::Numbered(_) | Role::Plain, Role::Plain) => !frame.short(prev) && close(prev, line, frame),
         (Role::Heading | Role::Label, Role::Heading | Role::Label) => {
-            !is_list_item(&prev.text) && !is_list_item(&line.text) && font_agrees(prev.height(), line.height()) && close(prev, line)
+            !is_list_item(&prev.text) && !is_list_item(&line.text) && font_agrees(prev.height(), line.height()) && close(prev, line, frame)
         }
         _ => false,
     }
 }
 
 /// Whether two lines are a line spacing apart: close enough to be one paragraph (a blank line
-/// between them opens a new one).
-fn close(prev: &Placed, line: &Placed) -> bool {
+/// between them opens a new one). A line spacing is the page's own pitch, so a double-spaced page's
+/// lines are one paragraph's.
+fn close(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
     let height = line.height();
     let gap = line.top - prev.bottom;
-    height > 0.0 && gap >= -height && gap <= LINE_GAP * height
+    let at_pitch = frame.pitch > 0.0 && line.top - prev.top <= PITCH_SHARE * frame.pitch;
+    height > 0.0 && gap >= -height && (gap <= LINE_GAP * height || at_pitch)
 }
 
 /// Whether two line heights are one font's: within 5 % of their mean.
@@ -414,6 +461,7 @@ fn block_kind(kind: RegionKind) -> Option<ParagraphKind> {
     match kind {
         RegionKind::Header | RegionKind::Footer => Some(ParagraphKind::HeaderFooterBlock),
         RegionKind::Caption => Some(ParagraphKind::Caption),
+        RegionKind::CaptionColumn => Some(ParagraphKind::CaptionColumn),
         RegionKind::Signature => Some(ParagraphKind::Signature),
         RegionKind::Exhibit => Some(ParagraphKind::Exhibit),
         RegionKind::Text | RegionKind::ListItem | RegionKind::Table | RegionKind::Picture | RegionKind::Other => None,
@@ -446,7 +494,7 @@ struct Builder<'a> {
     /// The paragraph just built was a point label, so the next heading is that point's heading.
     after_point_label: bool,
     /// The section headings and the line height each was recognised at, for level assignment.
-    sections: Vec<(usize, f32)>,
+    sections: Vec<(usize, f32, bool)>,
 }
 
 impl Builder<'_> {
@@ -459,7 +507,10 @@ impl Builder<'_> {
         };
         // A block ends whatever point label came before it, even when it holds no lines.
         self.after_point_label = false;
+        // Each line of a block region is a paragraph of its own, at its own place: the lines of a
+        // caption stand in columns, and an exporter reads the columns from where its lines are.
         for line in lines {
+            self.rect = crate::page_layout::Rect::new(line.left, line.top, line.right, line.bottom);
             self.push(block, line.text.clone(), None, std::slice::from_ref(line));
         }
     }
@@ -493,7 +544,8 @@ impl Builder<'_> {
         };
         self.push(kind, text, number, run);
         if matches!(kind, ParagraphKind::SectionHeading { .. }) {
-            self.sections.push((self.out.len().saturating_sub(1), height));
+            let centred = self.out.last().is_some_and(|paragraph| paragraph.centred);
+            self.sections.push((self.out.len().saturating_sub(1), height, centred));
         }
     }
 
@@ -510,7 +562,9 @@ impl Builder<'_> {
     fn push(&mut self, kind: ParagraphKind, text: String, number: Option<u32>, lines: &[Placed]) {
         let (indent_left, indent_first, line_spacing) = geometry(self.frame, lines);
         let bold = matches!(kind, ParagraphKind::SectionHeading { .. } | ParagraphKind::PointHeading { .. } | ParagraphKind::PointLabel);
-        self.out.push(Paragraph { kind, text, number, bold, indent_left, indent_first, line_spacing });
+        let heading = matches!(kind, ParagraphKind::SectionHeading { .. } | ParagraphKind::PointHeading { .. } | ParagraphKind::PointLabel);
+        let centred = heading && lines.first().is_some_and(|line| self.frame.centred(line));
+        self.out.push(Paragraph { kind, text, number, bold, indent_left, indent_first, line_spacing, centred });
         self.rects.push(self.rect);
         self.after_point_label = kind == ParagraphKind::PointLabel;
     }
@@ -518,8 +572,11 @@ impl Builder<'_> {
 
 /// The paragraph's indents and line spacing, measured from its lines.
 fn geometry(frame: &Frame, lines: &[Placed]) -> (f32, f32, f32) {
-    let left = lines.iter().map(|line| line.left).reduce(f32::min).unwrap_or(frame.left);
-    let first = lines.first().map_or(left, |line| line.left);
+    let first = lines.first().map_or(frame.left, |line| line.left);
+    // The paragraph's left edge is where its wrapped lines start, so a first line that stands
+    // left of them (a list marker outdented from its text) is a hanging indent, not a paragraph
+    // set that far out; a one-line paragraph has only its first line to go by.
+    let left = lines.iter().skip(1).map(|line| line.left).reduce(f32::min).unwrap_or(first);
     ((left - frame.left).max(0.0), first - left, line_spacing(lines))
 }
 
@@ -539,12 +596,17 @@ fn line_spacing(lines: &[Placed]) -> f32 {
 }
 
 /// Gives each section heading the level its size clusters into.
-fn assign_levels(paragraphs: &mut [Paragraph], sections: &[(usize, f32)]) {
-    let heights: Vec<f32> = sections.iter().map(|(_, height)| *height).collect();
+fn assign_levels(paragraphs: &mut [Paragraph], sections: &[(usize, f32, bool)]) {
+    let heights: Vec<f32> = sections.iter().map(|(_, height, _)| *height).collect();
     let levels = heading_levels(&heights);
-    for (index, height) in sections {
+    // Court papers set their headings in the body's size and tell them apart by dress: a centred
+    // heading stands above one at the margin. Where both occur the margin ones go one level
+    // deeper, within their size's own level.
+    let any_centred = sections.iter().any(|(_, _, centred)| *centred);
+    for (index, height, centred) in sections {
         if let Some(Paragraph { kind: ParagraphKind::SectionHeading { level }, .. }) = paragraphs.get_mut(*index) {
-            *level = level_for(&levels, *height);
+            let base = level_for(&levels, *height);
+            *level = if any_centred && !*centred { base.saturating_add(1).min(9) } else { base };
         }
     }
 }
@@ -783,5 +845,111 @@ mod tests {
             })
             .collect();
         assert_eq!(levels, vec![2, 3], "{paragraphs:?}");
+    }
+
+    /// A page's own line spacing says what a paragraph is: on a double-spaced page the lines of
+    /// one paragraph are further apart than a fixed gap allows, and a paragraph ends where its
+    /// last line is short; on a single-spaced page a blank line sets a paragraph apart.
+    #[test]
+    fn paragraphs_follow_the_pages_own_line_spacing() {
+        for pitch in [18.0, 24.0, 30.0, 36.0] {
+            let at = |n: f32| 200.0 + pitch * n;
+            let double = region(
+                RegionKind::Text,
+                0,
+                vec![
+                    words_at(BODY_LINE, LEFT + 36.0, at(0.0), BODY),
+                    words_at(BODY_LINE, LEFT, at(1.0), BODY),
+                    words_at("of the motion", LEFT, at(2.0), BODY),
+                    words_at(BODY_LINE, LEFT + 36.0, at(3.0), BODY),
+                    words_at("and asks the Court to grant it.", LEFT, at(4.0), BODY),
+                ],
+            );
+            let paragraphs = synthesize(&[double]);
+            assert_eq!(paragraphs.len(), 2, "pitch {pitch}: {paragraphs:?}");
+            assert!((paragraphs[0].indent_first - 36.0).abs() < 0.01 && paragraphs[0].indent_left.abs() < 0.01, "pitch {pitch}: {paragraphs:?}");
+            assert!((paragraphs[0].line_spacing - pitch / BODY).abs() < 0.01, "pitch {pitch}: {paragraphs:?}");
+        }
+        // Single spaced, a blank line between full-width paragraphs.
+        let single = region(
+            RegionKind::Text,
+            0,
+            vec![
+                words_at(BODY_LINE, LEFT, 200.0, BODY),
+                words_at(BODY_LINE, LEFT, 218.0, BODY),
+                words_at(BODY_LINE, LEFT, 254.0, BODY),
+                words_at("and asks the Court to grant it.", LEFT, 272.0, BODY),
+            ],
+        );
+        assert_eq!(synthesize(&[single]).len(), 2);
+    }
+
+    /// An item whose first line stands left of its wrapped lines (a typed marker outdented from
+    /// its text) hangs: its left edge is where the wrapped lines start, and its first line is
+    /// outdented from there.
+    #[test]
+    fn a_marker_outdented_from_the_wrapped_lines_is_a_hanging_indent() {
+        for hang in [18.0, 30.0, 44.0] {
+            let region = region(
+                RegionKind::Text,
+                0,
+                vec![
+                    words_at(BODY_LINE, LEFT, 200.0, BODY),
+                    words_at(BODY_LINE, LEFT, 240.0, BODY),
+                    words_at("of the motion", LEFT + hang, 258.0, BODY),
+                ],
+            );
+            let paragraphs = synthesize(&[region]);
+            assert_eq!(paragraphs.len(), 2, "hang {hang}: {paragraphs:?}");
+            let item = &paragraphs[1];
+            assert!((item.indent_left - hang).abs() < 0.01, "hang {hang}: {item:?}");
+            assert!((item.indent_first + hang).abs() < 0.01, "hang {hang}: {item:?}");
+        }
+    }
+
+    /// A short centred line of body size, in capitals or not, is a heading and is centred; the
+    /// wrapped last line of a paragraph, set from the margin, is not.
+    #[test]
+    fn a_centred_title_in_body_size_is_a_centred_heading() {
+        for title in ["Statement of Facts", "THE FIRST ISSUE", "Argument"] {
+            let body = words_at(BODY_LINE, LEFT, 200.0, BODY);
+            let right = right_edge(&body);
+            let region = region(
+                RegionKind::Text,
+                0,
+                vec![
+                    body,
+                    words_at("Plaintiff submits this memorandum of law in", LEFT, 218.0, BODY),
+                    centred(title, 254.0, BODY, right),
+                    words_at(BODY_LINE, LEFT, 290.0, BODY),
+                ],
+            );
+            let paragraphs = synthesize(&[region]);
+            let headings: Vec<&Paragraph> = paragraphs.iter().filter(|p| matches!(p.kind, ParagraphKind::SectionHeading { .. })).collect();
+            assert_eq!(headings.len(), 1, "{title}: {paragraphs:?}");
+            assert!(headings[0].centred && headings[0].bold && headings[0].text == title, "{title}: {paragraphs:?}");
+            assert!(paragraphs.iter().filter(|p| p.kind == ParagraphKind::Body).all(|p| !p.centred), "{title}: {paragraphs:?}");
+        }
+    }
+
+    /// Headings of one size are levelled by their dress: centred ones above those at the margin.
+    #[test]
+    fn centred_headings_stand_above_those_at_the_margin() {
+        let body = words_at(BODY_LINE, LEFT, 200.0, BODY);
+        let right = right_edge(&body);
+        let text = vec![body, words_at(BODY_LINE, LEFT, 218.0, BODY), words_at(BODY_LINE, LEFT, 236.0, BODY)];
+        let regions = vec![
+            region(RegionKind::Text, 0, text),
+            region(RegionKind::Text, 1, vec![centred("THE FIRST ISSUE", 290.0, BODY, right)]),
+            region(RegionKind::Text, 2, vec![words_at("THE SECOND ISSUE", LEFT, 330.0, BODY)]),
+        ];
+        let levels: Vec<u8> = synthesize(&regions)
+            .iter()
+            .filter_map(|p| match p.kind {
+                ParagraphKind::SectionHeading { level } => Some(level),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(levels, vec![2, 3]);
     }
 }

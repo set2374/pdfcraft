@@ -292,6 +292,13 @@ fn synthesized_page(
             line.words.push(word.clone());
         }
     }
+    // A caption set in two columns is a table's two cells: the lines of both columns are marked
+    // so the writer can make it one.
+    for index in pdfcraft_ocr::caption_columns(&lines, &kinds, info.height) {
+        if let Some(kind) = kinds.get_mut(index) {
+            *kind = RegionKind::CaptionColumn;
+        }
+    }
     // Consecutive lines of one kind form a region, in that same original order.
     let mut regions: Vec<Region> = Vec::new();
     for (line, kind) in lines.into_iter().zip(kinds) {
@@ -328,6 +335,7 @@ fn synthesized_page(
             metrics: pdfcraft_export::Metrics {
                 indent_left: paragraph.indent_left,
                 indent_first: paragraph.indent_first,
+                centred: paragraph.centred,
                 line_spacing: paragraph.line_spacing,
             },
         })
