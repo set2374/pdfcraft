@@ -117,6 +117,10 @@ const PITCH_SHARE: f32 = 1.4;
 /// A centred line is a title, and not a sentence set in the middle, when it has at most this many
 /// words and is narrower than [`TITLE_WIDTH`] of the column.
 const TITLE_WORDS: usize = 14;
+
+/// A line that starts this many of its heights to the right of the line before it opens a
+/// paragraph (a first-line indent), unless that line opens a list item whose wrapped lines hang.
+const PARAGRAPH_INDENT: f32 = 1.5;
 const TITLE_WIDTH: f32 = 0.7;
 
 /// Synthesizes `regions` — one page's, or a document's in reading order — into paragraphs.
@@ -361,10 +365,25 @@ fn title_shaped(line: &Placed, frame: &Frame) -> bool {
         && text.chars().any(char::is_alphabetic)
 }
 
+/// Whether `line` opens a paragraph by its first-line indent: it starts well to the right of the
+/// line before, which does not itself open a list item (an item's wrapped lines hang to the right
+/// of its marker).
+fn opens_paragraph(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
+    let led_by_marker = matches!(role_of(prev, frame), Role::Numbered(_)) || marker_led(&prev.text);
+    !led_by_marker && line.left - prev.left >= PARAGRAPH_INDENT * line.height()
+}
+
+/// Whether `text` opens with a list marker: `(b)`, `iv.`, `1)`, `A.`.
+fn marker_led(text: &str) -> bool {
+    let Some(token) = text.split_whitespace().next() else { return false };
+    let inner = token.strip_prefix('(').and_then(|t| t.strip_suffix(')')).or_else(|| token.strip_suffix('.')).or_else(|| token.strip_suffix(')'));
+    inner.is_some_and(|t| (1..=4).contains(&t.chars().count()) && t.chars().all(char::is_alphanumeric))
+}
+
 /// Whether `line` continues the paragraph `prev` belongs to.
 fn continues(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
     match (role_of(prev, frame), role_of(line, frame)) {
-        (Role::Numbered(_) | Role::Plain, Role::Plain) => !frame.short(prev) && close(prev, line, frame),
+        (Role::Numbered(_) | Role::Plain, Role::Plain) => !frame.short(prev) && close(prev, line, frame) && !opens_paragraph(prev, line, frame),
         (Role::Heading | Role::Label, Role::Heading | Role::Label) => {
             !is_list_item(&prev.text) && !is_list_item(&line.text) && font_agrees(prev.height(), line.height()) && close(prev, line, frame)
         }
@@ -884,6 +903,27 @@ mod tests {
         assert_eq!(synthesize(&[single]).len(), 2);
     }
 
+    /// A first line indented from the full line before it opens a paragraph, though no short line
+    /// ended the one above; the same indent on a wrapped line of a list item does not.
+    #[test]
+    fn an_indented_line_after_a_full_line_opens_a_paragraph() {
+        for indent in [24.0, 36.0, 54.0] {
+            let region = region(
+                RegionKind::Text,
+                0,
+                vec![
+                    words_at(BODY_LINE, LEFT + indent, 200.0, BODY),
+                    words_at(BODY_LINE, LEFT, 218.0, BODY),
+                    words_at(BODY_LINE, LEFT + indent, 236.0, BODY),
+                    words_at(BODY_LINE, LEFT, 254.0, BODY),
+                ],
+            );
+            let paragraphs = synthesize(&[region]);
+            assert_eq!(paragraphs.len(), 2, "indent {indent}: {paragraphs:?}");
+            assert!((paragraphs[1].indent_first - indent).abs() < 0.01, "indent {indent}: {paragraphs:?}");
+        }
+    }
+
     /// An item whose first line stands left of its wrapped lines (a typed marker outdented from
     /// its text) hangs: its left edge is where the wrapped lines start, and its first line is
     /// outdented from there.
@@ -895,7 +935,7 @@ mod tests {
                 0,
                 vec![
                     words_at(BODY_LINE, LEFT, 200.0, BODY),
-                    words_at(BODY_LINE, LEFT, 240.0, BODY),
+                    words_at("(b) Plaintiff submits this memorandum of law in support of the", LEFT, 240.0, BODY),
                     words_at("of the motion", LEFT + hang, 258.0, BODY),
                 ],
             );

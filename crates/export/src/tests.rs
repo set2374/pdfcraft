@@ -1287,6 +1287,22 @@ fn a_caption_in_two_columns_is_a_one_row_table_in_its_place() {
     assert!(docx_tables(&docx(std::slice::from_ref(&single), "Caption")).is_empty());
 }
 
+/// Rows of a caption that happen to line up in two columns are not a grid: the caption has its
+/// own table, and the general detector leaves its lines in their paragraphs.
+#[test]
+fn caption_rows_that_line_up_are_not_a_detected_grid() {
+    let cell = |text: &str, x: f64, y: f64| Block { rect: [x, y, x + 120.0, y + 12.0], ..typed_block(ParagraphKind::Caption, text, 0.0) };
+    let page = typed_page(vec![
+        cell("A ONE", 72.0, 700.0),
+        cell("B ONE", 300.0, 700.0),
+        cell("A TWO", 72.0, 680.0),
+        cell("B TWO", 300.0, 680.0),
+        cell("A THREE", 72.0, 660.0),
+        cell("B THREE", 300.0, 660.0),
+    ]);
+    assert!(docx_tables(&docx(std::slice::from_ref(&page), "Caption")).is_empty());
+}
+
 /// A heading the synthesizer found centred is set centred in Word, and one at the margin is not.
 #[test]
 fn a_centred_heading_is_centred_in_word() {

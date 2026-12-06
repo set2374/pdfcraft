@@ -324,7 +324,9 @@ fn para_level(runs: &[Run], body: f64) -> u8 {
 
 /// A cell is short: taller blocks are body text (or a multi-column layout), not table cells.
 fn is_cell_like(b: &Block) -> bool {
-    (b.rect[3] - b.rect[1]) <= b.size * 5.0 && !b.text.trim().is_empty()
+    // A caption has its own table ([`caption_table`]): a few of its rows that happen to line up
+    // are not a grid, and taking them leaves the rest of the caption out of order.
+    !matches!(b.kind, ParagraphKind::Caption | ParagraphKind::CaptionColumn) && (b.rect[3] - b.rect[1]) <= b.size * 5.0 && !b.text.trim().is_empty()
 }
 
 /// A rule at most this thick (points) is a line, not a filled area.
