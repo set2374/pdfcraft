@@ -939,6 +939,38 @@ fn two_column_body_text_is_not_mistaken_for_a_table() {
     assert!(!h.contains("<table>"), "tall two-column text must stay paragraphs: {h}");
 }
 
+/// A speck at the page's margin sits beside one line of text. That is one row of two cells, and the
+/// full-width lines above and below it, which a table takes in only when they span its columns,
+/// are no more rows of a grid: it stays paragraphs, for any width of the page and any such lines.
+/// Three rows of two cells are a table without rules.
+#[test]
+fn one_row_of_two_cells_between_full_width_lines_is_not_a_table() {
+    for (width, speck_x) in [(500.0, 300.0), (540.0, 330.0), (470.0, 250.0)] {
+        let blocks = vec![
+            block("A line that runs across the whole page above", 72.0, 700.0, 72.0 + width - 72.0, 712.0),
+            block("Text at the left margin", 72.0, 680.0, 180.0, 692.0),
+            block("x", speck_x, 680.0, speck_x + 8.0, 692.0),
+            block("A line that runs across the whole page below", 72.0, 660.0, 72.0 + width - 72.0, 672.0),
+            // The same column of marks further down, so the marks are a column of two.
+            block("y", speck_x, 400.0, speck_x + 8.0, 412.0),
+            block("More text at the left margin, in the same column as the rest", 72.0, 380.0, 400.0, 392.0),
+        ];
+        let (found, consumed) = tables(&blocks, &[]);
+        assert!(found.is_empty(), "width {width}: {found:?}");
+        assert!(consumed.iter().all(|used| !used), "width {width}: nothing is taken out of the paragraphs");
+    }
+    let rows = |n: usize| -> Vec<Block> {
+        (0..n)
+            .flat_map(|row| {
+                let y = 700.0 - 20.0 * row as f64;
+                [block("left", 72.0, y, 110.0, y + 12.0), block("right", 300.0, y, 340.0, y + 12.0)]
+            })
+            .collect()
+    };
+    assert_eq!(tables(&rows(3), &[]).0.len(), 1, "three rows of two cells are a table");
+    assert!(tables(&rows(2), &[]).0.is_empty(), "two rows of two cells are a table only when ruled");
+}
+
 /// #1936: every picture Word is told to draw (`r:embed`) names a relationship whose target is a
 /// file in the package, with a content type; JPEG pictures too, inline or placed.
 #[test]

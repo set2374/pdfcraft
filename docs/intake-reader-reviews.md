@@ -52,3 +52,14 @@ Root-Cause Review:
 - Fix strategy: fix the source at the hand-off: turn the rects over where they enter page layout and turn the paragraphs' rects back where they leave, so each side keeps its own convention; the export's caption table reads its blocks y up.
 - Regression test: the engine test a_double_spaced_ocr_layer_is_paragraphs_not_lines (pitches 18, 28, 40) and the export caption-table test, now in y-up rects.
 - Blast radius: every OCR page's regions (headers, footers, captions, signatures are now found where the page puts them), paragraph grouping and indents; the five-paper and two-2011-scan reruns are the check.
+
+## A margin mark is not a table's column: `crates/export/src/layout.rs`
+
+Root-Cause Review:
+- Symptom: a page of body paragraphs is written as a table with a 231-word cell and a one-letter cell (the complaint, page 5), which also merges the numbered paragraphs inside it into one.
+- Root cause: the underlying fault is `tables` (layout.rs, `flush`): a run is a table when it has three rows (two columns) or any rows (three columns), and the run's rows include the single-cell rows taken in above and below it ("a header band, a totals row"). One row of two cells with a full-width line above and below it is therefore three rows. The two cells here are a paragraph and a letter the recogniser read from a speck at the right margin.
+- Evidence: page 5 of the scan alone, exported at build cd5b3d9, has the table; with the one margin mark deleted from the text layer it has none (two other marks on the page can be deleted without effect). The blocks' own boxes are not observable without a build, so the path through `flush` (one row of cells plus the spanning rows above and below it) is read from the code and from this experiment, and is to be confirmed on the build. The contract in the doc comment of `tables` ("two columns of two rows are a table only when ruled") counts the rows of cells, not the rows taken in.
+- Scope: any unruled page with one row of cells side by side between lines that span both columns; a real table has two or more such rows.
+- Fix strategy: count the run's rows that hold cells side by side (`grid_rows`) for the table's size: at least two rows for any table, and three for two columns without rules.
+- Regression test: export/src/tests.rs, `one_row_of_two_cells_between_full_width_lines_is_not_a_table` (three page widths; three rows is a table, two unruled rows are not).
+- Blast radius: tables of text-layer PDFs with a single row between spanning lines are now paragraphs; the existing grid, span, bullet, continuation and ruled tests all have two or more rows of cells.
