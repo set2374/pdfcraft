@@ -53,16 +53,16 @@ Root-Cause Review:
 - Regression test: the engine test a_double_spaced_ocr_layer_is_paragraphs_not_lines (pitches 18, 28, 40) and the export caption-table test, now in y-up rects.
 - Blast radius: every OCR page's regions (headers, footers, captions, signatures are now found where the page puts them), paragraph grouping and indents; the five-paper and two-2011-scan reruns are the check.
 
-## A lone mark is not a caption's title column: `crates/ocr/src/page_layout.rs`
+## A mark is not a caption's title column: `crates/ocr/src/page_layout.rs`
 
 Root-Cause Review:
 - Symptom: a page of body paragraphs is written as a one-row table with one huge cell (about 230 words) and a one-letter cell (page 5 of the complaint); the numbered paragraphs inside it are merged into one.
-- Root cause: the underlying fault is `caption_columns` (page_layout.rs): after any line typed `Caption` it takes the first line that stands higher than the line before it, in the top 40 percent of the page, as the start of a caption's right column, and then takes every line before it as the left column. A speck at the page margin (read as a letter, 8 points wide) stands higher than the line before it; the "right column" is that one mark, and the "left column" is every line above it. Before the caption-block fix this needed a one-line caption region to exist on the page, which one did.
-- Evidence: the page exported alone at build cd5b3d9 has the table; deleting that one mark from its text layer removes it (two other marks on the page changed nothing). The table has one row, which the generic table detector (`tables`) cannot produce from a run of fewer than two rows, so it is the caption table. A first attempt at fixing `tables` (a run's rows counted without the spanning rows taken in) left the page's table in place at build 48055fc, which disproved it; that change is reverted.
-- Scope: any page with a mark in the top 40 percent higher than the line before it, after text typed as a caption; a real caption's title column is two lines or more.
-- Fix strategy: a right column needs at least two lines.
-- Regression test: page_layout.rs, `a_lone_mark_is_not_the_right_half_of_a_caption` (one mark is no column, two lines are).
-- Blast radius: captions whose title is one line are no longer tables; the five-paper rerun is the check.
+- Root cause: two faults meet, and the second is the one fixed. (1) The page has lines typed `Caption`: `is_caption` types a region of two lines or more in the top 40 percent of the page `Caption` when any line of it ends in a party word (`plaintiff`, `defendant`), and the page layout's lines are fragments of rows (blocks of one OCR phrase each, split where word heights jitter), so a fragment of body prose such as "31. Plaintiff" qualifies on a continuation page. `analyze_page` is given no previous page by `synthesized_page`, so every page is judged as a first one. (2) `caption_columns` then takes the first line standing higher than the one before it as the right column's start, and everything above it as the left column; a speck at the margin (read as a letter, 8 points wide) is such a line, so its "caption" is the page's text and the mark.
+- Evidence: the page exported alone at build cd5b3d9 has the table. Deleting its one margin mark removes it; deleting every party word on the page (plaintiff, defendant, in any form) removes it, deleting one of them does not (several lines qualify); deleting every line above 400 points from the page bottom removes it while deleting those above 500 does not, so the typed lines are in the page's first 40 percent. The table has one row, which the generic table detector (`tables`) cannot produce from fewer than two rows; a first attempt that counted rows differently there left the table in place at build 48055fc, and is reverted.
+- Scope: any page after a caption-typed line with a mark higher than the line before it; real captions' right columns hold text.
+- Fix strategy: the right column must hold text, not only marks: at least one of its lines is as wide as three of its heights (`MARK_WIDTH`, the measure `reading_order` takes for a mark), so a caption whose title column is one line (an index number) stays a table. Fault (1), typing prose as a caption on a page that is not a first page, is not fixed here: the page's position in the paper is not known to the layout, and the party-word rule is what tells a real caption's lines.
+- Regression test: page_layout.rs, `a_mark_is_not_the_right_half_of_a_caption_but_one_title_line_is`.
+- Blast radius: a caption whose right column is only marks is no table; the five-paper rerun is the check.
 
 ## Cutting found lines at a wide space (tried, reverted)
 

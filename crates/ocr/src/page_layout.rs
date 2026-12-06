@@ -151,9 +151,9 @@ pub fn caption_columns(lines: &[Line], kinds: &[RegionKind], page_height: f32) -
         }
         right.push(index);
     }
-    // A title column is lines of text: one mark standing higher than the line before it, at the margin
-    // of a page of body text, is not the right half of a caption.
-    if right.len() < 2 {
+    // A title column holds text, not a mark: one line may be all it has (an index number), but a speck
+    // at the page margin that stands higher than the line before it is not the caption's right half.
+    if !right.iter().filter_map(|&i| rects.get(i)).any(|line| line.width() >= MARK_WIDTH * line.height()) {
         return Vec::new();
     }
     let gutter = right.iter().filter_map(|&i| rects.get(i)).map(|line| line.left).fold(first.left, f32::min);
@@ -412,6 +412,10 @@ const LINE_OVERLAP: f32 = 0.35;
 /// (columns, a name against its role) do not, and stay apart.
 const COLUMN_OVERLAP: f32 = 0.25;
 
+/// A line narrower than this many of its heights is a mark (a speck, a stray letter), not text; the
+/// same measure `reading_order` takes for a mark beside a line of text.
+const MARK_WIDTH: f32 = 3.0;
+
 /// The top fraction of the page a party/caption block sits in.
 const CAPTION_TOP: f32 = 0.40;
 
@@ -625,22 +629,23 @@ mod tests {
         }
     }
 
-    /// A lone mark that stands higher than the line before it (a speck at the margin, a stray letter)
-    /// is not a title column: a page of body text under a caption does not become the caption's
-    /// left half. Two lines at the same place are a column.
+    /// A mark that stands higher than the line before it (a speck at the margin, a stray letter) is
+    /// not a title column, so the lines above it do not become a caption's left half. A title column
+    /// of one line of text (an index number) is one.
     #[test]
-    fn a_lone_mark_is_not_the_right_half_of_a_caption() {
-        let rows = |marks: &[(&'static str, f32)]| {
-            let mut rows = vec![("SUPREME COURT OF THE STATE OF NEW YORK", 72.0, 72.0), ("JOHN DOE,", 72.0, 113.0), ("Plaintiff,", 140.0, 128.0)];
-            rows.push(("Body text of the page that follows the caption and runs across it", 72.0, 200.0));
-            rows.extend(marks.iter().map(|&(text, top)| (text, 560.0, top)));
-            rows
+    fn a_mark_is_not_the_right_half_of_a_caption_but_one_title_line_is() {
+        let rows = |title: &'static str, left: f32| {
+            vec![
+                ("SUPREME COURT OF THE STATE OF NEW YORK", 72.0, 72.0),
+                ("JOHN DOE,", 72.0, 113.0),
+                ("Plaintiff,", 140.0, 128.0),
+                (title, left, 113.0),
+                ("Body text of the page that follows the caption and runs across it", 72.0, 300.0),
+            ]
         };
-        let kinds = |n: usize| [vec![RegionKind::Caption; 3], vec![RegionKind::Text; n]].concat();
-        let one = rows(&[("x", 150.0)]);
-        assert!(caption_columns(&lines_of(&one), &kinds(2), 792.0).is_empty(), "one mark");
-        let two = rows(&[("x", 150.0), ("title line", 164.0)]);
-        assert_eq!(caption_columns(&lines_of(&two), &kinds(3), 792.0), vec![3, 4, 5], "two lines are a column");
+        let kinds = [vec![RegionKind::Caption; 3], vec![RegionKind::Text; 2]].concat();
+        assert!(caption_columns(&lines_of(&rows("x", 330.0)), &kinds, 792.0).is_empty(), "one mark");
+        assert_eq!(caption_columns(&lines_of(&rows("Index No. 123456", 330.0)), &kinds, 792.0), vec![1, 2, 3], "one line of text");
     }
 
     /// Without two columns there is no table: a caption in one column, a page with no caption, a
