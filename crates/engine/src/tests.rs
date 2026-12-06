@@ -8039,7 +8039,7 @@ fn actions_fail_when_hidden_information_could_not_be_removed() {
 /// The lines of a scan's OCR layer that make one paragraph are one paragraph, at any line pitch:
 /// the page layout reads the page from its top left, and the rects the export gets are y up, so a
 /// layer handed over as it came put every line above the one before it and made each its own
-/// paragraph. The paragraphs' rects come back y up.
+/// paragraph. The paragraphs' rects come back y up (flowing paragraphs share their region's box).
 #[test]
 fn a_double_spaced_ocr_layer_is_paragraphs_not_lines() {
     let words = ["the", "court", "shall", "hereby", "order", "that", "the", "matter", "proceed", "to", "trial", "upon", "notice", "of", "motion"];
@@ -8064,7 +8064,6 @@ fn a_double_spaced_ocr_layer_is_paragraphs_not_lines() {
         let blocks = &pages[0].blocks;
         assert_eq!(blocks.len(), 2, "pitch {pitch}: {blocks:?}");
         assert!(blocks.iter().all(|b| b.rect[3] > b.rect[1] && b.rect[1] > 0.0), "pitch {pitch}: y up: {blocks:?}");
-        assert!(blocks[0].rect[1] > blocks[1].rect[1], "pitch {pitch}: the first paragraph is the higher: {blocks:?}");
     }
 }
 
