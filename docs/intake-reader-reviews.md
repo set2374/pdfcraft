@@ -150,6 +150,17 @@ Root-Cause Review:
 - Regression test: engine tests.rs, `an_invisible_block_on_a_picture_of_a_visible_page_is_that_pictures_reading` (the page-level blocks and the Word output, with invisible text on and off the picture).
 - Blast radius: pages with a recognition layer over a part-page picture and more than twice as much visible text; the words are in the picture, which is kept. A scan inset from the page edge by more than the page-sized tolerance has an invisible layer that is not the smaller side, so it is not touched.
 
+## An invisible block's size is the recogniser's guess: `crates/engine/src/compare.rs` (export_pages_within)
+
+Root-Cause Review:
+- Symptom: a page with no picture on it at all reads into Word as text boxes only (a page of a Word-made PDF that was put through text recognition).
+- Root cause: `export_pages_within` writes each block's `size` from `TextBlock::size`, which for invisible text is the words' median box height (`TextBlock::phrase_size`), a measure of the recogniser's box, not a type size. One stray invisible mark recognised from a speck is a box many times the body size; `as_word::positioned` takes a block at twice the body size or more for a watermark and boxes the page when it overlaps any other block. The OCR path never has this: `synthesized_page` sets every paragraph in the page's body size.
+- Evidence: the page's content has one text show in rendering mode 3 at a font size many times the body's, and nothing else unusual; its other pages, which have none, flow.
+- Scope: invisible blocks on a page whose visible text carries it; they keep their text, their place and the choice to export them.
+- Fix strategy: such a block takes the median size of the page's visible blocks.
+- Regression test: engine tests.rs, `an_invisible_block_on_a_visible_page_takes_the_pages_body_size` (the block's size, and no text box in the Word output).
+- Blast radius: the type size of invisible text on non-OCR pages, which a heading guess and the watermark test read; a page with no visible text keeps the block's own size.
+
 ## A picture over the text is what floats: `crates/export/src/as_word.rs` (positioned, floating_pictures)
 
 Native-Code-First Review:
@@ -163,7 +174,7 @@ Native-Code-First Review:
 Root-Cause Review:
 - Symptom: the last page of a signed letter or court paper (the page with the signature picture) reads into Word as text boxes only, and the page's text cannot be edited as paragraphs.
 - Root cause: `as_word::positioned` decides for the whole page, from one pair of boxes: any picture that overlaps any text block by more than a hairline makes every block of the page a text box. The pair it is looking at is an object on the page (a picture of its own place and size) and some text; the cost of the overlap is carried by the picture, not by the paragraphs.
-- Evidence: object lists of the real files' pages: every page that became text boxes has a picture of some few percent of the page that overlaps the boxes of two to five text lines, and every page without one flows; the rendering shows the picture drawn over the typed signature lines. No such page has rotated or oversized text, and the page-sized scans and art are exempt or positioned as before.
+- Evidence: object lists of the real files' pages: every page that became text boxes has a picture of a small part of the page that overlaps the boxes of a few text lines, and every page without one flows; the rendering shows the picture drawn over the typed signature lines. No such page has rotated or oversized text, and the page-sized scans and art are exempt or positioned as before.
 - Scope: any flowing page with a part-page picture over its text. Page-sized art with text over it, rotated text and oversized text over text keep the whole page positioned.
 - Fix strategy: such a picture floats behind the text at its own place (one anchor paragraph at the top of the page) and is left out of flow; the text flows.
 - Regression test: export tests.rs, `word_keeps_a_page_with_a_clear_image_and_big_title_in_flow` (the picture moved over the body text: no text box, a floating picture, the text in order), and the existing tests that keep page-sized art, a watermark and rotated text positioned.

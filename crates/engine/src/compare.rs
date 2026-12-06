@@ -431,6 +431,14 @@ impl crate::Document {
                 let blocks = if ocr {
                     synthesized_page(&text, info, &visible_rect, unit)
                 } else {
+                    // An invisible block's size is its recogniser's box height, not a type size
+                    // (the OCR reading sets its paragraphs in the body size for the same reason): on a
+                    // visible page it takes the page's body size, so a stray recognised mark cannot
+                    // be taken for a watermark or a heading.
+                    let mut visible: Vec<f64> =
+                        text.iter().filter(|b| !b.invisible && b.size.is_finite() && b.size > 0.0).map(|b| b.size * unit).collect();
+                    visible.sort_by(|a, b| a.total_cmp(b));
+                    let body = visible.get(visible.len() / 2).copied();
                     text.into_iter()
                         .map(|b| {
                             let (bold, italic) = weight_and_slant(&b.base_font);
@@ -440,7 +448,7 @@ impl crate::Document {
                                 space_around,
                                 text: b.text,
                                 rect: visible_rect(b.rect),
-                                size: b.size * unit,
+                                size: body.filter(|_| b.invisible).unwrap_or(b.size * unit),
                                 bold,
                                 italic,
                                 color: b.color,

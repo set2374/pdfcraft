@@ -8336,6 +8336,36 @@ fn an_invisible_block_on_a_picture_of_a_visible_page_is_that_pictures_reading() 
     assert!(!xml.contains("<wps:txbx>") && !xml.contains("<v:textbox"), "the page flows: {xml}");
 }
 
+/// A recognition pass can leave a stray invisible mark whose box is far taller than any line of
+/// the page. The size of invisible text is the recogniser's guess, not a type size: on a visible
+/// page it is the page's body size, so the mark is not a watermark that boxes the page's text.
+#[test]
+fn an_invisible_block_on_a_visible_page_takes_the_pages_body_size() {
+    let content = [
+        "BT /F1 12 Tf 72 700 Td (The plaintiff submits this memorandum of law in support of the motion.) Tj ET".to_string(),
+        "BT /F1 12 Tf 72 680 Td (and asks the Court to grant the relief it requests in the complaint.) Tj ET".to_string(),
+        "BT /F1 72 Tf 3 Tr 100 660 Td (I) Tj ET".to_string(),
+    ]
+    .join("\n");
+    let pdf = pdfcraft_testkit::Pdf::new()
+        .objs([
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
+            "<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Resources << /Font << /F1 4 0 R >> >> >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        ])
+        .stream("", content)
+        .build();
+    let mut s = Session::new();
+    let id = s.open("stray.pdf", None, Arc::new(pdf), None).unwrap();
+    let doc = s.get(id).unwrap();
+    let page = &doc.export_pages()[0];
+    let mark = page.blocks.iter().find(|b| b.text == "I").expect("the invisible mark is kept");
+    assert!(mark.size < 14.0, "its box height is not a type size: {}", mark.size);
+    let xml = docx_part(&doc.export_office(compare::OfficeFormat::Docx), "word/document.xml");
+    assert!(!xml.contains("<wps:txbx>") && !xml.contains("<v:textbox"), "the page flows: {xml}");
+}
+
 /// A page that is OCR by the invisible-majority rule reaches Word with the structure synthesis
 /// read: numbered lines become a real numbered list, and an all-caps heading takes Heading 2.
 #[test]
