@@ -8268,7 +8268,7 @@ fn a_scanned_page_with_a_small_visible_stamp_is_ocr_and_exports_its_ocr_text() {
     assert!(page.ocr, "the invisible text carries most of the page's characters");
     let texts: Vec<&str> = page.blocks.iter().map(|b| b.text.as_str()).collect();
     assert!(texts.iter().any(|t| t.contains("Plaintiff submits")), "{texts:?}");
-    assert!(!texts.iter().any(|t| t.contains("NYSCEF")), "the stamp is in the OCR layer too: {texts:?}");
+    assert!(!texts.iter().any(|t| t.contains("NYSCEF")), "a filing stamp added after the scan is not part of the paper: {texts:?}");
     let xml = docx_part(&doc.export_office(compare::OfficeFormat::Docx), "word/document.xml");
     assert!(!xml.contains("<wps:txbx>") && !xml.contains("<v:textbox"), "the OCR page flows: {xml}");
     assert!(!xml.contains("NYSCEF"), "the visible stamp is not printed beside the scan: {xml}");

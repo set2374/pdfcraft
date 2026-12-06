@@ -424,8 +424,9 @@ impl crate::Document {
                         .filter(|r| !page_covering(*r))
                         .any(|r| crate::ocr::covered(rect, &[r.map(|v| v as f32)]) >= crate::ocr::ALREADY_ON_PAGE)
                 };
-                // The stamp is in the OCR layer too, so exporting the visible blocks beside it
-                // would print it twice.
+                // On an OCR page the paper is the recognised layer; its visible text is either the
+                // scan's own words read again or a mark added after the scan (a clerk's filing stamp),
+                // which is not part of the paper, so only the invisible blocks are exported.
                 let text: Vec<pdfcraft_edit::TextBlock> =
                     text.into_iter().filter(|b| if ocr { b.invisible } else { !(incidental && b.invisible && reads_a_picture(b)) }).collect();
                 let blocks = if ocr {
