@@ -130,3 +130,49 @@ Root-Cause Review:
 - Fix strategy: a signature begins at its marker: the block is cut there, the lines above it are classified as the body.
 - Regression test: page_layout.rs, `the_lines_above_a_signature_marker_are_not_the_signature`.
 - Blast radius: blocks with a marker line below their start; signature blocks that start with the marker are as before.
+
+## A picture's own recognised words are not the page's text: `crates/engine/src/compare.rs` (export_pages_within)
+
+Native-Code-First Review:
+- Need: stop the invisible words a recognition pass leaves over a letterhead or a signature picture from being exported as page text beside that picture.
+- Search: crates/engine/src/compare.rs (the `ocr` rule and its stamp filter, `scan_present`, `placed`), crates/engine/src/ocr.rs (`covered`, `ALREADY_ON_PAGE`, the "already on the page" test for recognised words), crates/engine/src/tests.rs (`a_page_whose_visible_text_dominates_keeps_its_invisible_block`, the scan-with-stamp test), crates/edit/src/text/blocks.rs (`TextBlock::invisible`), crates/edit/src/images.rs (`reading_images`).
+- Native option: the page's own invisible/visible split (`TextBlock::invisible`), the page-sized-scan test already in the function, and `covered` with its 0.5 convention, which already decides when one box is another's reading.
+- Gap: the function drops the visible blocks of an OCR page and keeps everything on any other page, so the invisible words of a picture that is not the page's scan are exported twice (as the picture and as text over it) and take part in the page layout tests.
+- Decision: extend at the one place the blocks are chosen: a non-OCR page whose visible text is more than twice the invisible text drops an invisible block lying (half or more) on a picture that is not page-sized. `covered` and `ALREADY_ON_PAGE` are made `pub(crate)` for it; no new constant.
+- Duplication check: the OCR-page branch is untouched; the rule is the other side of its 2-to-1 boundary and uses the same coverage test the recogniser uses for words it has read already.
+
+Root-Cause Review:
+- Symptom: a letter made in Word and then put through Acrobat's text recognition reads into Word as floating text boxes on every page that carries the letterhead picture (the whole file, for a letter with the picture on each page).
+- Root cause: `export_pages_within` hands the writer every block of a page that is not OCR, invisible ones included, and `Block` does not say which they are. The recognition pass reads every picture of the page, so the letterhead's words arrive as invisible blocks lying inside the picture's own box; `as_word::positioned` then sees text overlapping a picture and positions the whole page. The same blocks, exported as text, would also print the picture's words a second time over it.
+- Evidence: real files, text-show operators by rendering mode: the pages that turn into text boxes hold a few mode-3 shows, all inside the picture's box, and the picture's box holds no visible text; removing only those mode-3 shows from the page content and exporting again leaves no text box on any of those pages (before: every page). A plain Word-made PDF with the same letterhead and no recognition pass has no such blocks and flows. Nothing in the page's text is rotated or oversized on those pages.
+- Scope: any page whose visible text carries it and whose pictures were read by a recognition pass: letterheads, logos, signature pictures, stamps. Invisible text away from every picture, and every OCR page, is as before.
+- Fix strategy: on such a page an invisible block that lies on a picture (not the page-sized scan) is that picture's reading: leave it out of the page's blocks.
+- Regression test: engine tests.rs, `an_invisible_block_on_a_picture_of_a_visible_page_is_that_pictures_reading` (the page-level blocks and the Word output, with invisible text on and off the picture).
+- Blast radius: pages with a recognition layer over a part-page picture and more than twice as much visible text; the words are in the picture, which is kept. A scan inset from the page edge by more than the page-sized tolerance has an invisible layer that is not the smaller side, so it is not touched.
+
+## A picture over the text is what floats: `crates/export/src/as_word.rs` (positioned, floating_pictures)
+
+Native-Code-First Review:
+- Need: keep a page's text as flowing paragraphs when a picture (a signature over its block) overlaps the text's boxes.
+- Search: crates/export/src/as_word.rs (`positioned`, `positioned_page`, `covers_page`, `overlaps`, `word_doc`), crates/export/src/layout.rs (`items_filtered`'s image filter, which the OCR-scan exemption already uses), crates/export/src/tests.rs (the tests naming `positioned` behaviour), crates/automation/tests/it/automation.rs (the invoice test).
+- Native option: `positioned_page` already writes pictures as floating objects behind the text at their own place; `items_filtered` already leaves chosen images out of flow; `covers_page` already says what is the page's own art.
+- Gap: `positioned` returns one answer for the whole page, so one picture overlapping one line boxes the page.
+- Decision: extend: the picture-writing loop of `positioned_page` becomes `float_picture`, used by both; `positioned` keeps rotated text, oversized text over other text, and page-sized art over text; any other picture lying over a block is floated and left out of flow.
+- Duplication check: one picture placement for both paths; no second overlap test (`overlaps` is the same function).
+
+Root-Cause Review:
+- Symptom: the last page of a signed letter or court paper (the page with the signature picture) reads into Word as text boxes only, and the page's text cannot be edited as paragraphs.
+- Root cause: `as_word::positioned` decides for the whole page, from one pair of boxes: any picture that overlaps any text block by more than a hairline makes every block of the page a text box. The pair it is looking at is an object on the page (a picture of its own place and size) and some text; the cost of the overlap is carried by the picture, not by the paragraphs.
+- Evidence: object lists of the real files' pages: every page that became text boxes has a picture of some few percent of the page that overlaps the boxes of two to five text lines, and every page without one flows; the rendering shows the picture drawn over the typed signature lines. No such page has rotated or oversized text, and the page-sized scans and art are exempt or positioned as before.
+- Scope: any flowing page with a part-page picture over its text. Page-sized art with text over it, rotated text and oversized text over text keep the whole page positioned.
+- Fix strategy: such a picture floats behind the text at its own place (one anchor paragraph at the top of the page) and is left out of flow; the text flows.
+- Regression test: export tests.rs, `word_keeps_a_page_with_a_clear_image_and_big_title_in_flow` (the picture moved over the body text: no text box, a floating picture, the text in order), and the existing tests that keep page-sized art, a watermark and rotated text positioned.
+- Blast radius: Word output of pages with a part-page picture over text. The old test line that expected text boxes for it now expects the floating picture; the other positioned-page tests are unchanged. Floating text positions come from the page's own boxes, so the picture lands where it was on the page, and the text flows from the producer's own geometry, which Word may break differently.
+
+## Finding, no change: a page that carries two recognition layers
+
+Not a fix; recorded so the count is not mistaken for a loss.
+- Symptom: for files recognised by two programs one after the other, the words of the page's text layer are about twice the words the Word file holds.
+- Source: such a page holds the first program's text drawn in white fill under the page picture, the second program's text in rendering mode 3 over it, and any stamps added afterwards as black visible text. Both layers read the one picture, so the layer counts add to about two copies of the page. The export keeps the mode-3 layer (the OCR rule in `export_pages_within`) and the white layer is dropped as the second copy.
+- Evidence: the Word file holds all but about one to two percent of the mode-3 layer's words (the difference is encoding and quote marks); the white layer's strings run words together, so its word count is not comparable; an independent recognition of the page images finds a word count within a few percent of the Word file's and far below the layer total.
+- What is dropped for real: visible vector text drawn after the recognition (the clerk's filing stamps) is on an OCR page and is not in the mode-3 layer, so it is not exported. `a_scanned_page_with_a_small_visible_stamp_is_ocr_and_exports_its_ocr_text` asserts that choice; its comment's reason (the stamp is in the OCR layer too) is true only for a stamp that was part of the scan. Whether such stamps should be in an exemplar is a decision for the owner, not a defect of the reader.

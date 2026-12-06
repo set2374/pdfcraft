@@ -159,7 +159,7 @@ pub struct OcrSettings {
 
 /// A recognised word whose box is at least this much covered by the page's own text is that
 /// text read again, not a word in a picture.
-const ALREADY_ON_PAGE: f32 = 0.5;
+pub(crate) const ALREADY_ON_PAGE: f32 = 0.5;
 
 /// Preserve the established 13-nonblank-glyph text-page boundary; shorter isolated clerk stamps are read.
 const MIN_SUBSTANTIAL_TEXT_GLYPHS: usize = 13;
@@ -289,7 +289,7 @@ impl<'a> YCoverage<'a> {
 /// How much of `word` the `text` boxes cover, from 0 to 1. Boxes are `[x0, y0, x1, y1]` in page
 /// view space. Overlaps between the text boxes are counted twice (glyphs rarely overlap), so the
 /// sum is capped at the whole word.
-fn covered(word: [f32; 4], text: &[[f32; 4]]) -> f32 {
+pub(crate) fn covered(word: [f32; 4], text: &[[f32; 4]]) -> f32 {
     // `max(0.0)` also turns a NaN side into 0: a degenerate box covers nothing.
     let area = |[x0, y0, x1, y1]: [f32; 4]| (x1 - x0).max(0.0) * (y1 - y0).max(0.0);
     let total = area(word);

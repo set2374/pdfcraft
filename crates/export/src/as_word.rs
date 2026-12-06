@@ -501,10 +501,11 @@ fn flow_doc_with_budget(pages: &[Page], meta: &Meta, budget: pictures::Budget) -
     (b.finish(sec), omitted)
 }
 
-/// Pages with rotated text, or text that actually overlaps an image or an oversized
+/// Pages with rotated text, or text that actually overlaps page-sized art or an oversized
 /// (watermark-like) text block, cannot be put in paragraph flow without changing their layout.
 /// Keep those pages as editable, absolutely positioned text boxes. Every other page, including
-/// one with a logo or a big title that sits clear of the text, flows as paragraphs and tables.
+/// one with a logo or a big title that sits clear of the text, flows as paragraphs and tables;
+/// a picture that lies over the text of a flowing page floats on it ([`floating_pictures`]).
 pub(crate) fn positioned(page: &Page) -> bool {
     if page.blocks.iter().any(|b| b.rotation.abs() > 0.1) {
         return true;
@@ -513,9 +514,9 @@ pub(crate) fn positioned(page: &Page) -> bool {
     let overlays = page
         .images
         .iter()
-        // Only an OCR page's scan is exempt: on visible and mostly-visible pages a full-page
+        // Only an OCR page's scan is exempt: on visible and mostly-visible pages a page-sized
         // image remains artwork whose overlap with text must keep the page positioned.
-        .filter(|im| !page.ocr || !covers_page(im.rect, page))
+        .filter(|im| !page.ocr && covers_page(im.rect, page))
         .map(|im| (im.rect, None))
         .chain(page.blocks.iter().enumerate().filter(|(_, b)| b.size >= 2.0 * body).map(|(i, b)| (b.rect, Some(i))));
     // Bound the pairwise test on hostile pages (many overlays times many blocks): past the
@@ -533,6 +534,28 @@ pub(crate) fn positioned(page: &Page) -> bool {
         }
     }
     false
+}
+
+/// The pictures of a page that flows which lie over its text (a signature over the signature
+/// block, a stamp), by index in `page.images`; the page's own scan or art is not one. A picture
+/// is an object on the page, so it is what is positioned: it floats behind the text at its own
+/// place, and the text, whose paragraphs flow, is neither boxed nor moved by it.
+fn floating_pictures(page: &Page) -> Vec<usize> {
+    // Bound the pairwise test on hostile pages, as [`positioned`] does: past it, pictures flow.
+    let mut budget: usize = 1_000_000;
+    let lies_over_text = |im: &Image, budget: &mut usize| {
+        page.blocks.iter().any(|b| {
+            *budget = budget.saturating_sub(1);
+            *budget > 0 && overlaps(im.rect, b.rect)
+        })
+    };
+    let mut out = Vec::new();
+    for (i, im) in page.images.iter().enumerate() {
+        if !covers_page(im.rect, page) && lies_over_text(im, &mut budget) {
+            out.push(i);
+        }
+    }
+    out
 }
 
 /// Whether `r` covers the whole displayed page, as a scan beneath an OCR text layer does.
@@ -626,26 +649,31 @@ fn positioned_page<'a>(b: &mut Builder<'a>, page: &'a Page) {
         anchor.push_object(shape, &CharProps::default());
     }
     for (n, im) in page.images.iter().enumerate() {
-        let Some(media) = b.add_media(im) else { continue };
-        let (w, h) = (layout_number(im.size[0]).max(1.0), layout_number(im.size[1]).max(1.0));
-        let (x, y) = (layout_number((im.rect[0] + im.rect[2] - w) / 2.0), layout_number(page.height - (im.rect[1] + im.rect[3] + h) / 2.0));
-        let rotation = layout_number(-im.rotation).rem_euclid(360.0);
-        let order = u32::try_from(n).unwrap_or(0).min(Z_TEXT - Z_PICTURE - 1);
-        let float = Float {
-            wrap: Wrap::BehindText,
-            h_rel: Anchor::Page,
-            v_rel: Anchor::Page,
-            x: x as f32,
-            y: y as f32,
-            rot: rotation as f32,
-            z: Z_PICTURE + order,
-            ..Float::default()
-        };
-        let pic =
-            InlineObject::Image { media, w: w as f32, h: h as f32, alt: String::new(), float, crop: [0.0; 4], fx: Default::default(), ole: None };
-        anchor.push_object(pic, &CharProps::default());
+        float_picture(b, &mut anchor, page, n, im);
     }
     b.body.push(Block::Para(anchor));
+}
+
+/// The picture `im` (the `n`th of `page`) at its own place on the page, behind the text, as an
+/// object of the paragraph `anchor`.
+fn float_picture<'a>(b: &mut Builder<'a>, anchor: &mut Paragraph, page: &Page, n: usize, im: &'a Image) {
+    let Some(media) = b.add_media(im) else { return };
+    let (w, h) = (layout_number(im.size[0]).max(1.0), layout_number(im.size[1]).max(1.0));
+    let (x, y) = (layout_number((im.rect[0] + im.rect[2] - w) / 2.0), layout_number(page.height - (im.rect[1] + im.rect[3] + h) / 2.0));
+    let rotation = layout_number(-im.rotation).rem_euclid(360.0);
+    let order = u32::try_from(n).unwrap_or(0).min(Z_TEXT - Z_PICTURE - 1);
+    let float = Float {
+        wrap: Wrap::BehindText,
+        h_rel: Anchor::Page,
+        v_rel: Anchor::Page,
+        x: x as f32,
+        y: y as f32,
+        rot: rotation as f32,
+        z: Z_PICTURE + order,
+        ..Float::default()
+    };
+    let pic = InlineObject::Image { media, w: w as f32, h: h as f32, alt: String::new(), float, crop: [0.0; 4], fx: Default::default(), ole: None };
+    anchor.push_object(pic, &CharProps::default());
 }
 
 /// The pages as a Word document: a page that can't flow ([`positioned`]) keeps its layout as
@@ -660,9 +688,23 @@ pub(crate) fn word_doc(pages: &[Page], meta: &Meta) -> Document {
         if positioned(page) {
             positioned_page(&mut b, page);
         } else {
-            // Excluding an OCR scan before reading order keeps its geometry from moving an
-            // isolated folio ahead of the body, as well as keeping the picture out of flow.
-            for it in items_filtered(std::slice::from_ref(page), |page, im| !page.ocr || !covers_page(im.rect, page)) {
+            // The pictures over the text are anchored first, on a line of no height of their own;
+            // the rest of the page flows. Excluding an OCR scan before reading order keeps its
+            // geometry from moving an isolated folio ahead of the body, as well as keeping the
+            // picture out of flow.
+            let floating = floating_pictures(page);
+            if !floating.is_empty() {
+                let mut anchor = Paragraph::new();
+                anchor.props = exact_1pt();
+                for &n in &floating {
+                    if let Some(im) = page.images.get(n) {
+                        float_picture(&mut b, &mut anchor, page, n, im);
+                    }
+                }
+                b.body.push(Block::Para(anchor));
+            }
+            let floats = |page: &Page, im: &Image| floating.iter().any(|&n| page.images.get(n).is_some_and(|f| std::ptr::eq(f, im)));
+            for it in items_filtered(std::slice::from_ref(page), |page, im| (!page.ocr || !covers_page(im.rect, page)) && !floats(page, im)) {
                 b.flow(it, &sec);
             }
         }

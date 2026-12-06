@@ -8299,6 +8299,43 @@ fn a_page_whose_visible_text_dominates_keeps_its_invisible_block() {
     assert!(texts.contains(&"Hidden"), "{texts:?}");
 }
 
+/// A recognition pass reads every picture of a page, a letterhead or a signature among them, and
+/// leaves its words as invisible text over it. On a page whose own text is visible those words
+/// are the picture's, not the page's: they are not exported beside it (that prints them twice)
+/// and do not box the page's text; invisible text away from any picture is kept.
+#[test]
+fn an_invisible_block_on_a_picture_of_a_visible_page_is_that_pictures_reading() {
+    let visible = "The plaintiff submits this memorandum of law in support of the motion and asks the Court to grant the relief it requests.";
+    let content = [
+        format!("BT /F1 12 Tf 72 700 Td ({visible}) Tj ET"),
+        "q 150 0 0 50 300 600 cm /Im1 Do Q".to_string(),
+        "BT /F1 12 Tf 3 Tr 310 625 Td (Logo words) Tj ET".to_string(),
+        "BT /F1 12 Tf 3 Tr 72 400 Td (Elsewhere) Tj ET".to_string(),
+    ]
+    .join("\n");
+    let pdf = pdfcraft_testkit::Pdf::new()
+        .objs([
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
+            "<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Resources << /Font << /F1 4 0 R >> /XObject << /Im1 6 0 R >> >> >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        ])
+        .stream("", content)
+        .stream("/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", [0x80u8])
+        .build();
+    let mut s = Session::new();
+    let id = s.open("letter.pdf", None, Arc::new(pdf), None).unwrap();
+    let doc = s.get(id).unwrap();
+    let page = &doc.export_pages()[0];
+    assert!(!page.ocr, "the visible text carries the page");
+    let texts: Vec<&str> = page.blocks.iter().map(|b| b.text.as_str()).collect();
+    assert!(texts.iter().any(|t| t.contains("plaintiff submits")), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.contains("Logo")), "the picture's own words are not printed over it: {texts:?}");
+    assert!(texts.contains(&"Elsewhere"), "invisible text away from every picture is kept: {texts:?}");
+    let xml = docx_part(&doc.export_office(compare::OfficeFormat::Docx), "word/document.xml");
+    assert!(!xml.contains("<wps:txbx>") && !xml.contains("<v:textbox"), "the page flows: {xml}");
+}
+
 /// A page that is OCR by the invisible-majority rule reaches Word with the structure synthesis
 /// read: numbered lines become a real numbered list, and an all-caps heading takes Heading 2.
 #[test]

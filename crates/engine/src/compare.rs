@@ -405,16 +405,29 @@ impl crate::Document {
                 // A born-digital PDF that was later OCR'd keeps its exact native layer: only a
                 // page with a page-covering scan (or no visible text at all) takes the OCR reading.
                 let placed = if images { pdfcraft_edit::reading_images(cos, i).unwrap_or_default() } else { Vec::new() };
-                let scan_present = placed.iter().any(|im| {
-                    let r = visible_rect(im.rect);
-                    r[0] <= 3.0 && r[1] <= 3.0 && r[2] >= f64::from(info.width) - 3.0 && r[3] >= f64::from(info.height) - 3.0
-                });
+                let page_covering =
+                    |r: [f64; 4]| r[0] <= 3.0 && r[1] <= 3.0 && r[2] >= f64::from(info.width) - 3.0 && r[3] >= f64::from(info.height) - 3.0;
+                let scan_present = placed.iter().any(|im| page_covering(visible_rect(im.rect)));
                 // The invisible layer carries the reading when it holds at least half of what the
                 // visible layer holds (a slip sheet's stamp can outweigh its few OCR'd words).
                 let ocr = !forms_unread && invisible_chars > 0 && (visible_chars == 0 || (scan_present && invisible_chars * 2 >= visible_chars));
+                // On a page whose visible text carries the reading, an invisible block lying on one of
+                // the page's pictures (not its page-sized scan) is that picture's own recognised text,
+                // a letterhead's or a signature's words: exported, it would print them again over the
+                // picture, and being drawn nowhere it must not decide how the page is laid out.
+                let incidental = !forms_unread && invisible_chars * 2 < visible_chars;
+                let reads_a_picture = |b: &pdfcraft_edit::TextBlock| {
+                    let rect = visible_rect(b.rect).map(|v| v as f32);
+                    placed
+                        .iter()
+                        .map(|im| visible_rect(im.rect))
+                        .filter(|r| !page_covering(*r))
+                        .any(|r| crate::ocr::covered(rect, &[r.map(|v| v as f32)]) >= crate::ocr::ALREADY_ON_PAGE)
+                };
                 // The stamp is in the OCR layer too, so exporting the visible blocks beside it
                 // would print it twice.
-                let text: Vec<pdfcraft_edit::TextBlock> = text.into_iter().filter(|b| !ocr || b.invisible).collect();
+                let text: Vec<pdfcraft_edit::TextBlock> =
+                    text.into_iter().filter(|b| if ocr { b.invisible } else { !(incidental && b.invisible && reads_a_picture(b)) }).collect();
                 let blocks = if ocr {
                     synthesized_page(&text, info, &visible_rect, unit)
                 } else {

@@ -212,11 +212,20 @@ fn word_keeps_a_page_with_a_clear_image_and_big_title_in_flow() {
     let body = paras.iter().position(|p| p.plain_text().starts_with("Body text after the picture"));
     assert_eq!(title.and_then(|i| paras[i].props.style.as_deref()), Some("Heading1"), "the title stays a heading");
     assert!(title.is_some() && body.is_some() && title < body, "reading order kept");
-    // The same page with the picture moved over the body text floats.
+    // The same page with the picture moved over the body text: the picture is the object that
+    // floats, at its place behind the text, and the text still flows as paragraphs.
     let mut over = page();
     over.images[0].rect = [72.0, 380.0, 272.0, 530.0];
     let doc = craft_docx::read(&docx(&[over], "Report")).unwrap();
-    assert!(body_objects(&doc).iter().any(|o| matches!(o, craft_wordmodel::InlineObject::Shape { .. })), "an image over text floats the page");
+    let objects = body_objects(&doc);
+    assert!(objects.iter().all(|o| !matches!(o, craft_wordmodel::InlineObject::Shape { .. })), "a picture over text boxes no text: {objects:?}");
+    use craft_wordmodel::para::Wrap;
+    let floats = objects.iter().any(|o| matches!(o, craft_wordmodel::InlineObject::Image { float, .. } if float.wrap == Wrap::BehindText));
+    assert!(floats, "the picture keeps its place on the page: {objects:?}");
+    let paras = body_paragraphs(&doc);
+    let title = paras.iter().position(|p| p.plain_text() == "Annual Report");
+    let body = paras.iter().position(|p| p.plain_text().starts_with("Body text after the picture"));
+    assert!(title.is_some() && body.is_some() && title < body, "the text flows in reading order");
 }
 
 fn page_sized_image_with_text() -> Page {
