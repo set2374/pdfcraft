@@ -545,7 +545,7 @@ mod tests {
         for pitch in [16.0, 14.0, 12.0, 11.0] {
             let mut page = FixturePage { words: Vec::new(), size: (612.0, 792.0) };
             page.words.extend(words_at("SUPREME COURT OF THE STATE OF NEW YORK", 72.0, 72.0, 16.0));
-            page.words.extend(words_at("COUNTY OF QUEENS", 72.0, 72.0 + pitch, 16.0));
+            page.words.extend(words_at("COUNTY OF NEW YORK", 72.0, 72.0 + pitch, 16.0));
             let regions = analyze_page(&page.words, page.size, None);
             assert_eq!(kinds(&regions), vec![RegionKind::Caption], "lines {pitch} apart, boxes 16 tall");
             assert_eq!(regions.first().map(|r| r.lines.len()), Some(2), "lines {pitch} apart, boxes 16 tall");
@@ -558,7 +558,7 @@ mod tests {
     fn lines_overlapping_by_nearly_half_a_line_are_not_one_block() {
         let mut page = FixturePage { words: Vec::new(), size: (612.0, 792.0) };
         page.words.extend(words_at("SUPREME COURT OF THE STATE OF NEW YORK", 72.0, 72.0, 16.0));
-        page.words.extend(words_at("COUNTY OF QUEENS", 72.0, 72.0 + 9.6, 16.0));
+        page.words.extend(words_at("COUNTY OF NEW YORK", 72.0, 72.0 + 9.6, 16.0));
         let regions = analyze_page(&page.words, page.size, None);
         assert_eq!(regions.iter().map(|r| r.lines.len()).collect::<Vec<_>>(), vec![1, 1]);
     }

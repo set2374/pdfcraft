@@ -971,6 +971,22 @@ fn one_row_of_two_cells_between_full_width_lines_is_not_a_table() {
     assert!(tables(&rows(2), &[]).0.is_empty(), "two rows of two cells are a table only when ruled");
 }
 
+/// Rules are evidence of a grid at any size: one row of cells under a header band is a table when
+/// the page draws its lines, and paragraphs when it does not.
+#[test]
+fn a_ruled_single_row_under_a_band_is_a_table_and_an_unruled_one_is_not() {
+    let blocks = vec![
+        block("Heading band across the grid", 20.0, 250.0, 300.0, 261.0),
+        block("Name", 20.0, 225.0, 55.0, 236.0),
+        block("Value", 165.0, 225.0, 195.0, 236.0),
+        block("Below one", 165.0, 100.0, 215.0, 111.0),
+        block("Below two", 165.0, 80.0, 215.0, 91.0),
+    ];
+    let grid = vec![[20.0, 245.0, 300.0, 245.0], [160.0, 220.0, 160.0, 240.0]];
+    assert_eq!(tables(&blocks, &grid).0.len(), 1, "ruled: a table");
+    assert!(tables(&blocks, &[]).0.is_empty(), "the same text without rules is paragraphs");
+}
+
 /// #1936: every picture Word is told to draw (`r:embed`) names a relationship whose target is a
 /// file in the package, with a content type; JPEG pictures too, inline or placed.
 #[test]

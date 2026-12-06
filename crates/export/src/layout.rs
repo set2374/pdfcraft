@@ -501,7 +501,7 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
     // cells a run takes in above and below it (a header band, a totals row), which are no evidence
     // of a grid.
     let flush = |run: &mut Vec<Vec<(usize, usize)>>, grid_rows: usize, out: &mut Vec<Table>, consumed: &mut Vec<bool>, budget: &mut usize| {
-        if run.len() < 2 || grid_rows < 2 {
+        if run.len() < 2 {
             run.clear();
             return;
         }
@@ -519,7 +519,9 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
         } else {
             None
         };
-        let ok = (ncols >= 3 || (ncols == 2 && (grid_rows >= 3 || frame.is_some()))) && ncols <= MAX_COLS;
+        // Rules drawn around the cells are evidence of a grid at any size; without them a table has two rows of cells side by side, or three for two columns.
+        let ok = frame.is_some() || (ncols >= 3 && grid_rows >= 2) || (ncols == 2 && grid_rows >= 3);
+        let ok = ok && ncols <= MAX_COLS;
         if !ok {
             run.clear();
             return;
