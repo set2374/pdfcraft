@@ -945,19 +945,19 @@ fn two_column_body_text_is_not_mistaken_for_a_table() {
 /// Three rows of two cells are a table without rules.
 #[test]
 fn one_row_of_two_cells_between_full_width_lines_is_not_a_table() {
-    for (width, speck_x) in [(500.0, 300.0), (540.0, 330.0), (470.0, 250.0)] {
+    for (right, speck_x) in [(500.0, 300.0), (540.0, 330.0), (470.0, 250.0)] {
         let blocks = vec![
-            block("A line that runs across the whole page above", 72.0, 700.0, 72.0 + width - 72.0, 712.0),
+            block("A line that runs across the whole page above", 72.0, 700.0, right, 712.0),
             block("Text at the left margin", 72.0, 680.0, 180.0, 692.0),
             block("x", speck_x, 680.0, speck_x + 8.0, 692.0),
-            block("A line that runs across the whole page below", 72.0, 660.0, 72.0 + width - 72.0, 672.0),
+            block("A line that runs across the whole page below", 72.0, 660.0, right, 672.0),
             // The same column of marks further down, so the marks are a column of two.
             block("y", speck_x, 400.0, speck_x + 8.0, 412.0),
             block("More text at the left margin, in the same column as the rest", 72.0, 380.0, 400.0, 392.0),
         ];
         let (found, consumed) = tables(&blocks, &[]);
-        assert!(found.is_empty(), "width {width}: {found:?}");
-        assert!(consumed.iter().all(|used| !used), "width {width}: nothing is taken out of the paragraphs");
+        assert!(found.is_empty(), "right edge {right}: {found:?}");
+        assert!(consumed.iter().all(|used| !used), "right edge {right}: nothing is taken out of the paragraphs");
     }
     let rows = |n: usize| -> Vec<Block> {
         (0..n)
