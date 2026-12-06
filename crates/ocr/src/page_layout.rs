@@ -240,14 +240,15 @@ fn joins_row(line: Rect, word: Rect) -> bool {
 }
 
 /// Whether `next` continues the block `prev` covers: it starts below it by no more than
-/// [`BLOCK_GAP`] line heights, and the two share at least [`COLUMN_OVERLAP`] of the narrower
-/// one's width, so they are one column and not two blocks side by side.
+/// [`BLOCK_GAP`] line heights, or overlaps it by no more than [`LINE_OVERLAP`] of its own, and the
+/// two share at least [`COLUMN_OVERLAP`] of the narrower one's width, so they are one column and not
+/// two blocks side by side.
 fn same_block(prev: Rect, next: Rect) -> bool {
     // The gap is measured in the height of the line joining, not the block it joins: a block
     // several lines tall would otherwise reach across the space that separates it from the next.
     let gap = next.top - prev.bottom;
     let height = next.height();
-    if !(gap.is_finite() && height > 0.0) || gap < 0.0 || gap > BLOCK_GAP * height {
+    if !(gap.is_finite() && height > 0.0) || gap < -LINE_OVERLAP * height || gap > BLOCK_GAP * height {
         return false;
     }
     let overlap = prev.right.min(next.right) - prev.left.max(next.left);
@@ -397,6 +398,11 @@ const BLOCK_GAP: f32 = 0.75;
 /// a wider gap (a gutter, a right-aligned column) starts another line.
 const WORD_GAP: f32 = 4.0;
 
+/// A line's box is the font's ascent and descent (about 1.15 of its size), which is taller than the
+/// leading of a single-spaced page: neighbouring lines of one block overlap by up to this share of the
+/// lower line's height. A line that starts further up than that is not below the one before it.
+const LINE_OVERLAP: f32 = 0.35;
+
 /// Lines of one block share at least this much of the narrower one's width; blocks side by side
 /// (columns, a name against its role) do not, and stay apart.
 const COLUMN_OVERLAP: f32 = 0.25;
@@ -528,6 +534,33 @@ mod tests {
         page.words.extend(words_at("MEMORANDUM OF LAW", 100.0, 80.0, 12.0));
         page.words.extend(words_at("IN SUPPORT OF THE MOTION", 100.0, 96.0, 12.0));
         assert_eq!(kinds(&analyze_page(&page.words, page.size, None)), vec![RegionKind::Text]);
+    }
+
+    /// A text layer's line box is the font's ascent and descent, taller than the leading of a
+    /// single-spaced page, so the lines of a court's caption overlap by a few points. They are one
+    /// block whatever the overlap, up to a third of a line: a court name over a county is a caption,
+    /// not two headings.
+    #[test]
+    fn tightly_leaded_caption_lines_are_one_block() {
+        for pitch in [16.0, 14.0, 12.0, 11.0] {
+            let mut page = FixturePage { words: Vec::new(), size: (612.0, 792.0) };
+            page.words.extend(words_at("SUPREME COURT OF THE STATE OF NEW YORK", 72.0, 72.0, 16.0));
+            page.words.extend(words_at("COUNTY OF QUEENS", 72.0, 72.0 + pitch, 16.0));
+            let regions = analyze_page(&page.words, page.size, None);
+            assert_eq!(kinds(&regions), vec![RegionKind::Caption], "lines {pitch} apart, boxes 16 tall");
+            assert_eq!(regions.first().map(|r| r.lines.len()), Some(2), "lines {pitch} apart, boxes 16 tall");
+        }
+    }
+
+    /// Lines that overlap by more than that are not stacked lines of one block (they are a row's
+    /// words or a garbled box), so they stay apart.
+    #[test]
+    fn lines_overlapping_by_nearly_half_a_line_are_not_one_block() {
+        let mut page = FixturePage { words: Vec::new(), size: (612.0, 792.0) };
+        page.words.extend(words_at("SUPREME COURT OF THE STATE OF NEW YORK", 72.0, 72.0, 16.0));
+        page.words.extend(words_at("COUNTY OF QUEENS", 72.0, 72.0 + 9.6, 16.0));
+        let regions = analyze_page(&page.words, page.size, None);
+        assert_eq!(regions.iter().map(|r| r.lines.len()).collect::<Vec<_>>(), vec![1, 1]);
     }
 
     /// A recogniser can report boxes that are not boxes; they are left out rather than allowed
