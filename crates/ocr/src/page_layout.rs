@@ -113,9 +113,22 @@ pub fn analyze_page(words: &[Word], page_size: (f32, f32), previous: Option<&[Re
     let height = page_height(page_size);
     blocks
         .into_iter()
+        .flat_map(split_at_signature)
         .enumerate()
         .map(|(order, (lines, rect))| Region { kind: classify(&lines, rect, height, previous), rect, lines, order })
         .collect()
+}
+
+/// A block cut where its signature starts: a signature block begins at its `Dated:`, `Sworn to` or
+/// `By:` line, and the lines above it in the same block (the paragraph a verification ends with)
+/// are body text, not part of the signature. A block that starts with the marker is left whole.
+fn split_at_signature(block: (Vec<Line>, Rect)) -> Vec<(Vec<Line>, Rect)> {
+    let (mut head, rect) = block;
+    let Some(at) = head.iter().position(|line| is_signature_line(&line.text())).filter(|at| *at > 0) else { return vec![(head, rect)] };
+    let tail = head.split_off(at);
+    let bounds = |lines: &[Line]| lines.iter().map(line_rect).reduce(Rect::union).unwrap_or(rect);
+    let (head_rect, tail_rect) = (bounds(&head), bounds(&tail));
+    vec![(head, head_rect), (tail, tail_rect)]
 }
 
 /// The lines of a caption set in two columns: the parties on the left and the index number and
@@ -576,6 +589,21 @@ mod tests {
         page.words.extend(words_at("COUNTY OF NEW YORK", 72.0, 72.0 + 9.6, 16.0));
         let regions = analyze_page(&page.words, page.size, None);
         assert_eq!(regions.iter().map(|r| r.lines.len()).collect::<Vec<_>>(), vec![1, 1]);
+    }
+
+    /// A signature block starts at its marker. The paragraph above it, in the same block of lines a
+    /// line apart, is body text: a verification's last paragraph is not a signature.
+    #[test]
+    fn the_lines_above_a_signature_marker_are_not_the_signature() {
+        let mut words = Vec::new();
+        for n in 0..4 {
+            words.extend(words_at("some words of the body of a paragraph here", 100.0, 300.0 + 14.0 * n as f32, 12.0));
+        }
+        words.extend(words_at("Dated: July 22, 2026", 100.0, 300.0 + 14.0 * 4.0, 12.0));
+        words.extend(words_at("By: A. Lawyer", 100.0, 300.0 + 14.0 * 5.0, 12.0));
+        let regions = analyze_page(&words, (612.0, 792.0), None);
+        assert_eq!(kinds(&regions), vec![RegionKind::Text, RegionKind::Signature], "{regions:?}");
+        assert_eq!(regions.iter().map(|r| r.lines.len()).collect::<Vec<_>>(), vec![4, 2]);
     }
 
     /// A row's words come in by their tops, which jitter along it: the first two can stand further

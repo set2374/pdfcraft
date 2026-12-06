@@ -119,3 +119,14 @@ Root-Cause Review:
 - Fix strategy: a word that fits two lines joins them: the lines are one row.
 - Regression test: page_layout.rs, `a_row_whose_first_words_start_far_apart_is_one_line`.
 - Blast radius: every region's lines are whole rows more often, so regions and their types change on all papers (fewer fragments typed `Caption`, `Signature` or list items); the bench is the check.
+
+## A signature block starts at its marker: `crates/ocr/src/page_layout.rs` (classify)
+
+Root-Cause Review:
+- Symptom: at build a14d5e0 the last page of the complaint, a verification, is written one paragraph per line, its title is no heading, and the bench's heading scores fell (80 to 60 and 50 to 0).
+- Root cause: the underlying fault is `classify`, which types a whole block `Signature` when any of its lines holds `Dated:`, `Sworn to` or `By:`, and a block is a chain of lines a line apart. Once rows were whole lines (the row fix before it) the verification's paragraphs and its jurat chained into one block of 16 or 17 lines, so all of them became signature lines, and block kinds write each line as a paragraph.
+- Evidence: the page alone, exported by builds 2856f2c and a14d5e0: the first has body paragraphs and a heading, the second one paragraph per wrapped line; a replay of the block forming over the page's lines gives one block of 17 lines with a signature marker in it at gaps of 0.75 and of 0.5 line heights, so the gap rule is not what joins them.
+- Scope: every block holding a marker line that does not start with it.
+- Fix strategy: a signature begins at its marker: the block is cut there, the lines above it are classified as the body.
+- Regression test: page_layout.rs, `the_lines_above_a_signature_marker_are_not_the_signature`.
+- Blast radius: blocks with a marker line below their start; signature blocks that start with the marker are as before.
