@@ -265,10 +265,12 @@ impl Frame {
         let heights: Vec<f32> = measured.iter().map(|line| line.height()).collect();
         steps.sort_by(f32::total_cmp);
         let pitch = if steps.len() >= 2 { steps.get(steps.len() / 4).copied().unwrap_or(0.0) } else { 0.0 };
+        let body_height = median(&heights);
+        let tolerance = EDGE_SHARE * body_height;
         Frame {
-            body_height: median(&heights),
-            left: measured.iter().map(|line| line.left).reduce(f32::min).unwrap_or(0.0),
-            right: measured.iter().map(|line| line.right).reduce(f32::max).unwrap_or(0.0),
+            body_height,
+            left: column_edge(measured.iter().map(|line| line.left).collect(), tolerance, true),
+            right: column_edge(measured.iter().map(|line| line.right).collect(), tolerance, false),
             pitch,
         }
     }
@@ -297,6 +299,23 @@ impl Frame {
     fn short(&self, line: &Placed) -> bool {
         self.width() > 0.0 && line.right < self.left + SHORT_LINE * self.width()
     }
+}
+
+/// How far apart two lines' edges may be (in heights of the body's line) and still be one edge.
+const EDGE_SHARE: f32 = 0.5;
+
+/// The outer edge of a text column, from the edges of its lines: the outermost one that a second
+/// line also stands at, within `tolerance` (the lowest for a left edge, the highest for a right one).
+/// A line alone out there (a mark the recogniser read in the margin and set into the line it
+/// stands beside) is not an edge of the column; with no two lines at one edge, the outermost one
+/// stands as before. 0.0 for no lines.
+fn column_edge(mut edges: Vec<f32>, tolerance: f32, lowest: bool) -> f32 {
+    edges.sort_by(f32::total_cmp);
+    if !lowest {
+        edges.reverse();
+    }
+    let shared = edges.iter().zip(edges.iter().skip(1)).find(|(edge, next)| (**next - **edge).abs() <= tolerance).map(|(edge, _)| *edge);
+    shared.or_else(|| edges.first().copied()).unwrap_or(0.0)
 }
 
 /// The middle of `values` (the mean of the two middles for an even count); 0.0 for none.
@@ -843,6 +862,31 @@ mod tests {
         assert!((paragraph.indent_left - 0.0).abs() < 0.01, "{paragraph:?}");
         assert!((paragraph.indent_first - 30.0).abs() < 0.01, "{paragraph:?}");
         assert!((paragraph.line_spacing - 1.5).abs() < 0.01, "{paragraph:?}");
+    }
+
+    /// A mark read in the margin and set into the line it stands beside carries that line's left edge
+    /// out of the column; one line out there is no edge of it, whichever way the mark stands off, and
+    /// the paragraphs keep the column's own edge.
+    #[test]
+    fn a_line_alone_out_in_the_margin_is_not_the_columns_edge() {
+        for out in [20.0, 40.0, 70.0] {
+            let region = region(
+                RegionKind::Text,
+                0,
+                vec![
+                    words_at("of the motion", LEFT - out, 200.0, BODY),
+                    words_at(BODY_LINE, LEFT, 218.0, BODY),
+                    words_at("of the motion and asks the Court to grant it.", LEFT, 236.0, BODY),
+                    words_at(BODY_LINE, LEFT, 254.0, BODY),
+                    words_at("of the motion and asks the Court to grant it.", LEFT, 272.0, BODY),
+                    words_at(BODY_LINE, LEFT, 290.0, BODY),
+                    words_at("of the motion and asks the Court to grant it.", LEFT, 308.0, BODY),
+                ],
+            );
+            let paragraphs = synthesize(&[region]);
+            assert_eq!(paragraphs.len(), 4, "out {out}: {paragraphs:?}");
+            assert!(paragraphs[1..].iter().all(|p| p.indent_left.abs() < 0.01), "out {out}: {paragraphs:?}");
+        }
     }
 
     /// Headings are levelled by their size: the tallest is level 2, each smaller size one deeper.
