@@ -72,42 +72,8 @@ const OVERHANG: f32 = 0.5;
 /// A line narrower than this many of its heights is a mark, not a column of text.
 const NARROW: f32 = 3.0;
 
-/// Two neighbouring words of a found line are on different lines when the space between them is
-/// wider than this many line heights: a word space is a quarter of one and a justified one no more
-/// than a half, so a space this wide is a gutter or a tab.
-const LINE_BREAK: f32 = 1.5;
-
-/// `line` cut wherever two neighbouring words stand more than [`LINE_BREAK`] line heights apart,
-/// so that what the line finder joined across a gutter is read as the two lines it is. The finder
-/// joins words on a row by their overlap alone; a stray mark in the gutter between a caption's
-/// parties and its title (the bracket or colon that divides them, read as a letter) is enough to
-/// carry a row's left half and right half into one line, and a column read to its end cannot then
-/// be told from the row. The words and their order are kept.
-fn split_at_wide_gaps(line: Vec<RotatedRect>) -> Vec<Vec<RotatedRect>> {
-    let bounds: Vec<Option<[f32; 4]>> =
-        line.iter().map(|word| rten_imageproc::bounding_rect(std::iter::once(word)).map(|b| [b.left(), b.top(), b.right(), b.bottom()])).collect();
-    let mut heights: Vec<f32> = bounds.iter().flatten().map(|b| b[3] - b[1]).filter(|height| height.is_finite() && *height > 0.0).collect();
-    heights.sort_by(f32::total_cmp);
-    let Some(&height) = heights.get(heights.len() / 2) else { return vec![line] };
-    let mut out: Vec<Vec<RotatedRect>> = Vec::new();
-    let mut right: Option<f32> = None;
-    for (word, bound) in line.into_iter().zip(bounds) {
-        let apart = matches!((right, bound), (Some(right), Some(bound)) if bound[0] - right > LINE_BREAK * height);
-        if apart || out.is_empty() {
-            out.push(Vec::new());
-        }
-        if let Some(last) = out.last_mut() {
-            last.push(word);
-        }
-        right = bound.map(|bound| bound[2]).or(right);
-    }
-    out
-}
-
-/// `lines` (each a line's word boxes) in reading order. A found line that runs across a gutter is
-/// first cut in two ([`split_at_wide_gaps`]).
+/// `lines` (each a line's word boxes) in reading order.
 pub(crate) fn sorted(lines: Vec<Vec<RotatedRect>>) -> Vec<Vec<RotatedRect>> {
-    let lines: Vec<Vec<RotatedRect>> = lines.into_iter().flat_map(split_at_wide_gaps).collect();
     let boxes: Vec<[f32; 4]> = lines
         .iter()
         .map(|line| rten_imageproc::bounding_rect(line.iter()).map_or([f32::NAN; 4], |b| [b.left(), b.top(), b.right(), b.bottom()]))
@@ -395,69 +361,5 @@ mod tests {
     fn no_lines_have_no_order() {
         assert!(order(&[]).is_empty());
         assert!(sorted(Vec::new()).is_empty());
-    }
-
-    /// A word box 12 tall at `top`, from `left` to `right`.
-    fn word(left: f32, top: f32, right: f32) -> RotatedRect {
-        RotatedRect::from_rect(rten_imageproc::RectF::from_tlbr(top, left, top + 12.0, right))
-    }
-
-    /// The (left, top) of each line's first word, which says which line it is.
-    fn starts(lines: &[Vec<RotatedRect>]) -> Vec<(f32, f32)> {
-        lines.iter().filter_map(|line| rten_imageproc::bounding_rect(line.iter())).map(|b| (b.left(), b.top())).collect()
-    }
-
-    /// Word spaces up to a line and a half are one line's, however loose the line is set; a wider
-    /// space is a gutter and cuts the line, whatever else stands in it. No word is lost or moved.
-    #[test]
-    fn a_wide_space_inside_a_found_line_makes_two_lines() {
-        let line = |gaps: &[f32]| {
-            let mut at = 10.0;
-            gaps.iter()
-                .map(|gap| {
-                    let w = word(at, 100.0, at + 40.0);
-                    at += 40.0 + gap;
-                    w
-                })
-                .collect::<Vec<_>>()
-        };
-        for gaps in [&[3.0, 3.0, 3.0][..], &[4.0, 12.0, 17.0][..], &[17.9, 0.0, 6.0][..]] {
-            assert_eq!(split_at_wide_gaps(line(gaps)).len(), 1, "gaps {gaps:?}");
-        }
-        for (gaps, cuts) in [(&[4.0, 30.0, 4.0][..], 2), (&[4.0, 30.0, 40.0, 4.0][..], 3), (&[18.5, 4.0, 4.0][..], 2)] {
-            let cut = split_at_wide_gaps(line(gaps));
-            assert_eq!(cut.len(), cuts, "gaps {gaps:?}");
-            let lefts: Vec<f32> = cut.iter().flatten().map(|w| bounding(w).0).collect();
-            let want: Vec<f32> = line(gaps).iter().map(|w| bounding(w).0).collect();
-            assert_eq!(lefts, want, "gaps {gaps:?}: every word kept, in its place");
-        }
-        assert_eq!(split_at_wide_gaps(Vec::new()).len(), 1, "a line of no words is handed back as it came");
-    }
-
-    fn bounding(w: &RotatedRect) -> (f32, f32) {
-        rten_imageproc::bounding_rect(std::iter::once(w)).map_or((f32::NAN, f32::NAN), |b| (b.left(), b.right()))
-    }
-
-    /// A caption row whose gutter holds a stray mark comes back from the line finder as one line
-    /// across the page, which a column read cannot take apart. Cut at the gutter, the row is two
-    /// lines and the left column is read to its end before the right one, as when no mark stands in
-    /// the gutter. The mark goes with the title it stands beside.
-    #[test]
-    fn a_row_bridged_by_a_mark_in_the_gutter_is_read_by_column() {
-        for mark_gap in [24.0, 30.0, 60.0] {
-            let bridged = vec![
-                word(72.0, 100.0, 140.0),
-                word(146.0, 100.0, 200.0),
-                word(200.0 + mark_gap, 100.0, 208.0 + mark_gap),
-                word(216.0 + mark_gap, 100.0, 300.0 + mark_gap),
-            ];
-            let page = vec![bridged, vec![word(72.0, 114.0, 190.0)], vec![word(216.0 + mark_gap, 114.0, 300.0 + mark_gap)]];
-            let read = starts(&sorted(page));
-            assert_eq!(
-                read,
-                vec![(72.0, 100.0), (72.0, 114.0), (200.0 + mark_gap, 100.0), (216.0 + mark_gap, 114.0)],
-                "mark {mark_gap} from the left half"
-            );
-        }
     }
 }

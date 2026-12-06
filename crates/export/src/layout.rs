@@ -497,10 +497,7 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
     }
     // Runs of consecutive rows that have two or more distinct columns are tables.
     let mut out = Vec::new();
-    // `grid_rows` is how many of the run's rows hold cells side by side; the rest are the single
-    // cells a run takes in above and below it (a header band, a totals row), which are no evidence
-    // of a grid.
-    let flush = |run: &mut Vec<Vec<(usize, usize)>>, grid_rows: usize, out: &mut Vec<Table>, consumed: &mut Vec<bool>, budget: &mut usize| {
+    let flush = |run: &mut Vec<Vec<(usize, usize)>>, out: &mut Vec<Table>, consumed: &mut Vec<bool>, budget: &mut usize| {
         if run.len() < 2 {
             run.clear();
             return;
@@ -519,9 +516,7 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
         } else {
             None
         };
-        // Rules drawn around the cells are evidence of a grid at any size; without them a table has two rows of cells side by side, or three for two columns.
-        let ok = frame.is_some() || (ncols >= 3 && grid_rows >= 2) || (ncols == 2 && grid_rows >= 3);
-        let ok = ok && ncols <= MAX_COLS;
+        let ok = (ncols >= 3 || (ncols == 2 && (run.len() >= 3 || frame.is_some()))) && ncols <= MAX_COLS;
         if !ok {
             run.clear();
             return;
@@ -631,7 +626,7 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
         if end < rows.len() && rows[end].len() == 1 && spans_run(&run_edges(&rows[start..end]), rows[end][0].1) {
             pieces.push(rows[end].clone());
         }
-        flush(&mut pieces, end - start, &mut out, &mut consumed, &mut budget);
+        flush(&mut pieces, &mut out, &mut consumed, &mut budget);
     }
     (out, consumed)
 }

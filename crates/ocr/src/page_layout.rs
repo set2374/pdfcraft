@@ -151,6 +151,11 @@ pub fn caption_columns(lines: &[Line], kinds: &[RegionKind], page_height: f32) -
         }
         right.push(index);
     }
+    // A title column is lines of text: one mark standing higher than the line before it, at the margin
+    // of a page of body text, is not the right half of a caption.
+    if right.len() < 2 {
+        return Vec::new();
+    }
     let gutter = right.iter().filter_map(|&i| rects.get(i)).map(|line| line.left).fold(first.left, f32::min);
     let mut left = Vec::new();
     for index in (0..start).rev() {
@@ -618,6 +623,24 @@ mod tests {
             let lines = lines_of(&caption_rows(gutter, 0.0));
             assert_eq!(caption_columns(&lines, &caption_kinds(), 792.0), vec![2, 3, 4, 5, 6, 7], "gutter {gutter}");
         }
+    }
+
+    /// A lone mark that stands higher than the line before it (a speck at the margin, a stray letter)
+    /// is not a title column: a page of body text under a caption does not become the caption's
+    /// left half. Two lines at the same place are a column.
+    #[test]
+    fn a_lone_mark_is_not_the_right_half_of_a_caption() {
+        let rows = |marks: &[(&'static str, f32)]| {
+            let mut rows = vec![("SUPREME COURT OF THE STATE OF NEW YORK", 72.0, 72.0), ("JOHN DOE,", 72.0, 113.0), ("Plaintiff,", 140.0, 128.0)];
+            rows.push(("Body text of the page that follows the caption and runs across it", 72.0, 200.0));
+            rows.extend(marks.iter().map(|&(text, top)| (text, 560.0, top)));
+            rows
+        };
+        let kinds = |n: usize| [vec![RegionKind::Caption; 3], vec![RegionKind::Text; n]].concat();
+        let one = rows(&[("x", 150.0)]);
+        assert!(caption_columns(&lines_of(&one), &kinds(2), 792.0).is_empty(), "one mark");
+        let two = rows(&[("x", 150.0), ("title line", 164.0)]);
+        assert_eq!(caption_columns(&lines_of(&two), &kinds(3), 792.0), vec![3, 4, 5], "two lines are a column");
     }
 
     /// Without two columns there is no table: a caption in one column, a page with no caption, a

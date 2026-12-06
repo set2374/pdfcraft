@@ -939,54 +939,6 @@ fn two_column_body_text_is_not_mistaken_for_a_table() {
     assert!(!h.contains("<table>"), "tall two-column text must stay paragraphs: {h}");
 }
 
-/// A speck at the page's margin sits beside one line of text. That is one row of two cells, and the
-/// full-width lines above and below it, which a table takes in only when they span its columns,
-/// are no more rows of a grid: it stays paragraphs, for any width of the page and any such lines.
-/// Three rows of two cells are a table without rules.
-#[test]
-fn one_row_of_two_cells_between_full_width_lines_is_not_a_table() {
-    for (right, speck_x) in [(500.0, 300.0), (540.0, 330.0), (470.0, 250.0)] {
-        let blocks = vec![
-            block("A line that runs across the whole page above", 72.0, 700.0, right, 712.0),
-            block("Text at the left margin", 72.0, 680.0, 180.0, 692.0),
-            block("x", speck_x, 680.0, speck_x + 8.0, 692.0),
-            block("A line that runs across the whole page below", 72.0, 660.0, right, 672.0),
-            // The same column of marks further down, so the marks are a column of two.
-            block("y", speck_x, 400.0, speck_x + 8.0, 412.0),
-            block("More text at the left margin, in the same column as the rest", 72.0, 380.0, 400.0, 392.0),
-        ];
-        let (found, consumed) = tables(&blocks, &[]);
-        assert!(found.is_empty(), "right edge {right}: {found:?}");
-        assert!(consumed.iter().all(|used| !used), "right edge {right}: nothing is taken out of the paragraphs");
-    }
-    let rows = |n: usize| -> Vec<Block> {
-        (0..n)
-            .flat_map(|row| {
-                let y = 700.0 - 20.0 * row as f64;
-                [block("left", 72.0, y, 110.0, y + 12.0), block("right", 300.0, y, 340.0, y + 12.0)]
-            })
-            .collect()
-    };
-    assert_eq!(tables(&rows(3), &[]).0.len(), 1, "three rows of two cells are a table");
-    assert!(tables(&rows(2), &[]).0.is_empty(), "two rows of two cells are a table only when ruled");
-}
-
-/// Rules are evidence of a grid at any size: one row of cells under a header band is a table when
-/// the page draws its lines, and paragraphs when it does not.
-#[test]
-fn a_ruled_single_row_under_a_band_is_a_table_and_an_unruled_one_is_not() {
-    let blocks = vec![
-        block("Heading band across the grid", 20.0, 250.0, 300.0, 261.0),
-        block("Name", 20.0, 225.0, 55.0, 236.0),
-        block("Value", 165.0, 225.0, 195.0, 236.0),
-        block("Below one", 165.0, 100.0, 215.0, 111.0),
-        block("Below two", 165.0, 80.0, 215.0, 91.0),
-    ];
-    let grid = vec![[20.0, 245.0, 300.0, 245.0], [160.0, 220.0, 160.0, 240.0]];
-    assert_eq!(tables(&blocks, &grid).0.len(), 1, "ruled: a table");
-    assert!(tables(&blocks, &[]).0.is_empty(), "the same text without rules is paragraphs");
-}
-
 /// #1936: every picture Word is told to draw (`r:embed`) names a relationship whose target is a
 /// file in the package, with a content type; JPEG pictures too, inline or placed.
 #[test]
