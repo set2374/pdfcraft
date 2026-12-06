@@ -74,3 +74,22 @@ Root-Cause Review:
 - Fix strategy: let a line join the block above when it overlaps the box above by up to a third of its own height (`LINE_OVERLAP`), where the layout's own rule meant to say "is the next line directly below". A line that overlaps by more is a row's other words or garbled, and stays apart.
 - Regression test: page_layout.rs, `tightly_leaded_caption_lines_are_one_block` (pitches 16, 14, 12, 11 for a 16 box: the real shape) and `lines_overlapping_by_nearly_half_a_line_are_not_one_block`.
 - Blast radius: the region of every single-spaced page is now a block of lines and not one line: a signature, exhibit or caption region takes its whole block (each line a paragraph, as those kinds are written), a list item's region its wrapped lines; double-spaced pages are unchanged. The five-paper and two-2011-scan reruns are the check; unconfirmed on the real papers until that build.
+
+## A row bridged by a mark in the gutter: `crates/ocr/src/reading_order.rs`
+
+Native-Code-First Review:
+- Need: a caption row whose gutter holds a stray mark must still read as a left half and a right half.
+- Search: crates/ocr/src/reading_order.rs (sorted, order, gutter, read), crates/ocr/src/ocrs.rs:192 (the one call that orders found lines), crates/ocr/src/ocrs.rs:106 (pad_line, which already measures a line's word boxes with `rten_imageproc::bounding_rect`), crates/ocr/Cargo.toml (ocrs 0.13.1, rten-imageproc 0.26), `find_text_lines` of the ocrs dependency (private grouping, no gap rule to configure).
+- Native option: `reading_order::sorted` already takes the found lines and returns them; its `gutter`/`read` already read two lines side by side as columns.
+- Gap: a gutter is only seen between two lines; the found line that already spans it hides it.
+- Decision: extend `sorted` with one pure step in front of the existing ordering (cut a found line at a space wider than 1.5 line heights); nothing else changes.
+- Duplication check: no other stage cuts found lines; `gutter` takes the cut lines as it takes any two lines.
+
+Root-Cause Review:
+- Symptom: in one caption the first row's index number is read in the left column's line, so the table's right cell loses it and the left cell loses the rows above where its title begins (22 of 35 and 25 of 28 words).
+- Root cause: the underlying fault is the line the recogniser's line finder hands back: its words are one line by their overlap alone, with no limit on the space between them, so a stray mark in the gutter (the bracket or colon that divides a caption, read as a letter) leaves two spaces of 1.7 and 0.4 line heights, and a row's left half and right half come back as one line. Word spaces on the same page are 0.25 of a line.
+- Evidence: the OCR word list of the scan (`ocr_words`, before any text layer is written) holds the row's left words, the mark and the title's first words consecutively; the other rows of the same caption, with no mark in the gutter, come as separate lines and are read by column. The stage is therefore the line finder and `sorted`, not the text layer's row grouping (whose own limit, 1.5 times the glyph size, would join them too, and does).
+- Scope: any row whose gutter holds a mark; not rows with a clean gutter, which are already two lines.
+- Fix strategy: cut a found line at a space wider than 1.5 line heights (a word space is a quarter of a line, a justified one no more than half) before the lines are ordered; the mark goes with the text it stands beside.
+- Regression test: reading_order.rs, `a_wide_space_inside_a_found_line_makes_two_lines` (the threshold from both sides, and every word kept in place) and `a_row_bridged_by_a_mark_in_the_gutter_is_read_by_column`.
+- Blast radius: the lines of every page whose found lines hold a space wider than a line and a half (tab stops, leaders, signature rows): those words were read left to right along the row and still are; the five-paper rerun's words-out-of-place is the check.
