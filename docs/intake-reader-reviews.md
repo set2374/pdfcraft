@@ -101,7 +101,7 @@ Root-Cause Review:
 ## A caption's lines are paragraphs in its cells: `crates/export/src/as_word.rs`
 
 Root-Cause Review:
-- Symptom: the affirmation's caption cells are one paragraph each (the original has five and two), so the reading's kept paragraph starts fall into the cell and count as merges; every other caption is written a paragraph per line.
+- Symptom: the first paper's caption cells are one paragraph each (the original has five and two), so the reading's kept paragraph starts fall into the cell and count as merges; every other caption is written a paragraph per line.
 - Root cause: the underlying fault is the table model: `Cell` holds one string, the caption's lines are joined into it with line endings (layout.rs, `caption_table`), and the Word writer writes a cell as one paragraph whose line endings are line breaks (`as_word::table`), the meaning that rule has for any other cell (#4723). The model has no way to say "each line is a paragraph".
 - Evidence: reading the writer and the model; the reading's cell word counts equal the originals' to within a few words (35+32 against 35+30).
 - Scope: the caption table of every scanned paper; other cells are unchanged.
