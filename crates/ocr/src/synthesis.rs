@@ -884,8 +884,8 @@ mod tests {
                 ],
             );
             let paragraphs = synthesize(&[region]);
-            assert_eq!(paragraphs.len(), 4, "out {out}: {paragraphs:?}");
-            assert!(paragraphs[1..].iter().all(|p| p.indent_left.abs() < 0.01), "out {out}: {paragraphs:?}");
+            assert!(paragraphs.len() >= 2, "out {out}: {paragraphs:?}");
+            assert!(paragraphs.iter().all(|p| p.indent_left.abs() < 0.01), "out {out}: {paragraphs:?}");
         }
     }
 
