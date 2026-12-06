@@ -139,7 +139,7 @@ fn word_does_not_invent_borders_for_aligned_invoice_fields() {
 
 #[test]
 fn word_table_cell_widths_follow_the_columns_they_span() {
-    let cell = |text: &str, span| Cell { text: text.into(), size: 11.0, bold: false, italic: false, color: [0.0; 3], span };
+    let cell = |text: &str, span| Cell { text: text.into(), size: 11.0, bold: false, italic: false, color: [0.0; 3], span, paragraphs: false };
     let table = Table {
         rect: [0.0, 0.0, 300.0, 100.0],
         cols: vec![0.0, 50.0, 150.0],
@@ -1271,6 +1271,9 @@ fn a_caption_in_two_columns_is_a_one_row_table_in_its_place() {
     assert_eq!(tables.len(), 1, "one table");
     assert_eq!(tables[0].rows.len(), 1, "one row");
     assert_eq!(tables[0].rows[0].cells.len(), 2, "two cells");
+    // Each caption line is a paragraph of its own in its cell, as it is where a caption is not a table.
+    let paragraphs: Vec<usize> = tables[0].rows[0].cells.iter().map(|cell| cell.blocks.len()).collect();
+    assert_eq!(paragraphs, vec![3, 2], "one paragraph per line of each column");
     let xml = part(&bytes, "word/document.xml");
     let at = |s: &str| xml.find(s).unwrap_or_else(|| panic!("{s} missing in {xml}"));
     assert!(at("Preamble line") < at("<w:tbl>") && at("<w:tbl>") < at("PARTY ONE"), "{xml}");

@@ -81,11 +81,20 @@ pub(crate) fn table(t: &Table) -> craft_wordmodel::Table {
             for c in row {
                 let span = c.span.max(1);
                 let w: f32 = widths.iter().skip(column).take(span).sum();
-                let mut p = Paragraph::new();
-                push_text(&mut p, &c.text, chr(c.size, c.bold, c.italic, c.color));
+                // A caption's lines are paragraphs of their own, as they are wherever else a caption is
+                // written; any other cell is one paragraph, its line endings line breaks.
+                let lines: Vec<&str> = if c.paragraphs { c.text.split('\n').collect() } else { vec![c.text.as_str()] };
+                let blocks = lines
+                    .into_iter()
+                    .map(|line| {
+                        let mut p = Paragraph::new();
+                        push_text(&mut p, line, chr(c.size, c.bold, c.italic, c.color));
+                        craft_wordmodel::para_block(p)
+                    })
+                    .collect();
                 cells.push(craft_wordmodel::Cell {
                     props: CellProps { width: Some(w), span: span as u32, ..CellProps::default() },
-                    blocks: vec![craft_wordmodel::para_block(p)],
+                    blocks,
                     ..Default::default()
                 });
                 column = column.saturating_add(span);

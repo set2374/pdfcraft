@@ -97,3 +97,14 @@ Root-Cause Review:
 - Fix strategy: an edge of the column is one two lines stand at (within half a line's height): the outermost shared edge, for both sides; with no two lines sharing one, the outermost, as before.
 - Regression test: synthesis.rs, `a_line_alone_out_in_the_margin_is_not_the_columns_edge` (offsets 20, 40, 70).
 - Blast radius: the frame's left and right edges of every page, hence every paragraph's indent, the short-line and centring tests; pages whose lines all stand at different edges keep the outermost.
+
+## A caption's lines are paragraphs in its cells: `crates/export/src/as_word.rs`
+
+Root-Cause Review:
+- Symptom: the affirmation's caption cells are one paragraph each (the original has five and two), so the reading's kept paragraph starts fall into the cell and count as merges; every other caption is written a paragraph per line.
+- Root cause: the underlying fault is the table model: `Cell` holds one string, the caption's lines are joined into it with line endings (layout.rs, `caption_table`), and the Word writer writes a cell as one paragraph whose line endings are line breaks (`as_word::table`), the meaning that rule has for any other cell (#4723). The model has no way to say "each line is a paragraph".
+- Evidence: reading the writer and the model; the reading's cell word counts equal the originals' to within a few words (35+32 against 35+30).
+- Scope: the caption table of every scanned paper; other cells are unchanged.
+- Fix strategy: `Cell.paragraphs` says each line is a paragraph; the caption's cells set it and the Word writer writes one paragraph per line.
+- Regression test: tests.rs, `a_caption_in_two_columns_is_a_one_row_table_in_its_place` (three paragraphs and two).
+- Blast radius: the Word output of caption tables; HTML, RTF and slides keep the text as before.

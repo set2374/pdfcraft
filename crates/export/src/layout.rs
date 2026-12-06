@@ -100,6 +100,9 @@ pub struct Cell {
     /// Text fill colour as sRGB components in 0..=1.
     pub color: [f64; 3],
     pub span: usize,
+    /// Each line of `text` is a paragraph of its own (a caption's lines), where otherwise a line
+    /// ending in the text is a line break inside one paragraph.
+    pub paragraphs: bool,
 }
 
 /// A table detected from the page's text layout: rows of cells, and the left edge of each
@@ -531,7 +534,8 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
                 let b = &blocks[bi];
                 let Some(slot) = edges.iter().position(|e| (*e - b.rect[0]).abs() <= COL_TOL) else { continue };
                 let span = edges[slot + 1..].iter().filter(|e| **e > b.rect[0] + COL_TOL && **e < b.rect[2] - COL_TOL).count() + 1;
-                let cell = Cell { text: b.text.trim().to_string(), size: b.size, bold: b.bold, italic: b.italic, color: b.color, span };
+                let cell =
+                    Cell { text: b.text.trim().to_string(), size: b.size, bold: b.bold, italic: b.italic, color: b.color, span, paragraphs: false };
                 match slots.get_mut(slot) {
                     Some(Some((c, sources))) => {
                         c.text.push(' ');
@@ -560,7 +564,15 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
                     }
                     None => {
                         column += 1;
-                        materialized.push(Cell { text: String::new(), size: 11.0, bold: false, italic: false, color: [0.0; 3], span: 1 });
+                        materialized.push(Cell {
+                            text: String::new(),
+                            size: 11.0,
+                            bold: false,
+                            italic: false,
+                            color: [0.0; 3],
+                            span: 1,
+                            paragraphs: false,
+                        });
                     }
                 }
             }
@@ -648,7 +660,7 @@ fn caption_table(blocks: &[Block]) -> Option<(Table, Vec<usize>)> {
     let text = |side: &[(usize, &Block)]| side.iter().map(|(_, b)| b.text.trim()).collect::<Vec<_>>().join("\n");
     let cell = |side: &[(usize, &Block)]| {
         let first = side.first().map(|(_, b)| *b)?;
-        Some(Cell { text: text(side), size: first.size, bold: false, italic: false, color: first.color, span: 1 })
+        Some(Cell { text: text(side), size: first.size, bold: false, italic: false, color: first.color, span: 1, paragraphs: true })
     };
     let (left_cell, right_cell) = (cell(left)?, cell(right)?);
     let leftmost = |side: &[(usize, &Block)]| side.iter().map(|(_, b)| b.rect[0]).fold(f64::MAX, f64::min);
