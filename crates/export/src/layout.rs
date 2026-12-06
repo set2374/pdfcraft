@@ -633,13 +633,13 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
 /// and the index number and title at the right, one row of two cells, each holding its own lines
 /// in order. The synthesizer marks the lines of such a caption ([`ParagraphKind::CaptionColumn`])
 /// and lists the left column to its end and then the right one, so the right column starts where
-/// a line stands higher than the one before it. Returns the table and the blocks it takes.
+/// a line stands higher than the one before it (the blocks' rects are y up). Returns the table and the blocks it takes.
 fn caption_table(blocks: &[Block]) -> Option<(Table, Vec<usize>)> {
     let cells: Vec<(usize, &Block)> =
         blocks.iter().enumerate().filter(|(_, b)| b.kind == ParagraphKind::CaptionColumn && !b.text.trim().is_empty()).collect();
     let height = |b: &Block| b.rect[3] - b.rect[1];
     let split = cells.windows(2).position(|pair| match pair {
-        [(_, before), (_, line)] => line.rect[1] < before.rect[1] - 0.5 * height(line),
+        [(_, before), (_, line)] => line.rect[3] > before.rect[3] + 0.5 * height(line),
         _ => false,
     })? + 1;
     let (left, right) = cells.split_at(split);

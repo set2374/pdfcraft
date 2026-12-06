@@ -41,3 +41,14 @@ Root-Cause Review:
 - Fix strategy: repair the source rules: the page's own line pitch decides what is close, the wrapped lines decide the left edge, centred position decides alignment and a heading's level from its dress, and a two-column caption becomes the table it is.
 - Regression test: unit tests in synthesis.rs (pitches 18 to 36, hanging 18 to 44, titles in capitals or not, levels by dress), page_layout.rs (gutters 250 to 380, no-table cases) and the export tests (one-row caption table in place, centred heading in Word).
 - Blast radius: every scanned paper's paragraph grouping and indents; the five-paper and two-2011-scan reruns on the hosted build are the check.
+
+## The page's vertical axis: `crates/engine/src/compare.rs`
+
+Root-Cause Review:
+- Symptom: after the synthesis fixes the memo still exported 354 paragraphs for 93, no caption table, and a double-spaced page's lines each a paragraph, with the left-indent rate unchanged.
+- Root cause: the underlying fault is the vertical axis at the hand-off, crates/engine/src/compare.rs (synthesized_page): the words it gives page_layout and synthesis come from visible_rect, which is y up, while those read a page from its top left, y down; every line stood above the line before it, so no line was close to the one before it by any rule, old or new, and the caption's columns ran the wrong way.
+- Evidence: a hand-built layer of eight double-spaced rows of alternating sizes (one block per row) exported as eight paragraphs with the new build and the old; the new build's headings were centred, so synthesis ran; reading visible_rect in compare.rs shows height minus y.
+- Scope: the class of every scanned page, whatever its spacing; single-spaced pages with blank lines were affected too, as header and footer margins and the caption's top-of-page test were measured from the bottom.
+- Fix strategy: fix the source at the hand-off: turn the rects over where they enter page layout and turn the paragraphs' rects back where they leave, so each side keeps its own convention; the export's caption table reads its blocks y up.
+- Regression test: the engine test a_double_spaced_ocr_layer_is_paragraphs_not_lines (pitches 18, 28, 40) and the export caption-table test, now in y-up rects.
+- Blast radius: every OCR page's regions (headers, footers, captions, signatures are now found where the page puts them), paragraph grouping and indents; the five-paper and two-2011-scan reruns are the check.

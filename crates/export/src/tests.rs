@@ -1247,7 +1247,8 @@ fn caption_indents_and_line_spacing_survive_the_export() {
 #[test]
 fn a_caption_in_two_columns_is_a_one_row_table_in_its_place() {
     let column = |text: &str, x: f64, top: f64, order: usize| Block {
-        rect: [x, top, x + 150.0, top + 12.0],
+        // `top` counts down the page; a block's rect is y up.
+        rect: [x, 792.0 - top - 12.0, x + 150.0, 792.0 - top],
         order,
         ..typed_block(ParagraphKind::CaptionColumn, text, 0.0)
     };
@@ -1279,8 +1280,8 @@ fn a_caption_in_two_columns_is_a_one_row_table_in_its_place() {
     let single = Page {
         ocr: true,
         ..typed_page(vec![
-            Block { order: 0, ..typed_block(ParagraphKind::CaptionColumn, "ONLY ONE", 100.0) },
-            Block { order: 1, ..typed_block(ParagraphKind::CaptionColumn, "ONLY TWO", 120.0) },
+            Block { order: 0, ..typed_block(ParagraphKind::CaptionColumn, "ONLY ONE", 120.0) },
+            Block { order: 1, ..typed_block(ParagraphKind::CaptionColumn, "ONLY TWO", 100.0) },
         ])
     };
     assert!(docx_tables(&docx(std::slice::from_ref(&single), "Caption")).is_empty());

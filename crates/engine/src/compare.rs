@@ -243,12 +243,17 @@ fn synthesized_page(
     // The engine's own reading order is kept, not re-derived: layout re-sorts words by their
     // boxes, which interleaves justified lines and caption columns. analyze_page is used for
     // CLASSIFICATION only (which region kind each word belongs to).
+    let page_height = f64::from(info.height);
     let words: Vec<Word> = blocks
         .iter()
         .filter(|b| usable(b))
         .map(|b| {
+            // The page layout and the synthesizer read a page from its top left, y down; the
+            // visible rect is y up (the export's own convention), so it is turned over here and
+            // the paragraphs are turned back below. Left as it came, every line stood above the
+            // one before it and none was close to it, so each line was a paragraph.
             let r = visible_rect(b.rect);
-            Word::new(b.text.clone(), [r[0] as f32, r[1] as f32, r[2] as f32, r[3] as f32], "text layer")
+            Word::new(b.text.clone(), [r[0] as f32, (page_height - r[3]) as f32, r[2] as f32, (page_height - r[1]) as f32], "text layer")
         })
         .collect();
     if words.is_empty() {
@@ -323,7 +328,7 @@ fn synthesized_page(
         .enumerate()
         .map(|(order, (paragraph, rect))| pdfcraft_export::Block {
             text: paragraph.text.clone(),
-            rect: [f64::from(rect.left), f64::from(rect.top), f64::from(rect.right), f64::from(rect.bottom)],
+            rect: [f64::from(rect.left), page_height - f64::from(rect.bottom), f64::from(rect.right), page_height - f64::from(rect.top)],
             size: body,
             bold: paragraph.bold,
             italic: false,

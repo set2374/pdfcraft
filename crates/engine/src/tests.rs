@@ -8036,6 +8036,38 @@ fn actions_fail_when_hidden_information_could_not_be_removed() {
     assert!(e.starts_with("Sanitize document:"), "{e}");
 }
 
+/// The lines of a scan's OCR layer that make one paragraph are one paragraph, at any line pitch:
+/// the page layout reads the page from its top left, and the rects the export gets are y up, so a
+/// layer handed over as it came put every line above the one before it and made each its own
+/// paragraph. The paragraphs' rects come back y up.
+#[test]
+fn a_double_spaced_ocr_layer_is_paragraphs_not_lines() {
+    let words = ["the", "court", "shall", "hereby", "order", "that", "the", "matter", "proceed", "to", "trial", "upon", "notice", "of", "motion"];
+    for pitch in [18.0, 28.0, 40.0] {
+        // Two paragraphs of three full lines and a short one, the sizes alternating so every line
+        // is a block of its own.
+        let mut content = String::new();
+        for row in 0..8 {
+            let text = if row % 4 == 3 { words[..3].join(" ") } else { words.join(" ") };
+            let (size, y) = (if row % 2 == 0 { 10 } else { 11 }, 700.0 - pitch * f64::from(row));
+            content.push_str(&format!("BT /F1 {size} Tf 3 Tr 72 {y} Td ({text}) Tj ET\n"));
+        }
+        let pdf = pdfcraft_testkit::Pdf::new()
+            .obj("<< /Type /Catalog /Pages 2 0 R >>")
+            .obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+            .obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>")
+            .stream("", content.as_bytes())
+            .build();
+        let mut s = Session::new();
+        let id = s.open("layer.pdf", None, Arc::new(pdf), None).unwrap();
+        let pages = s.get(id).unwrap().export_pages();
+        let blocks = &pages[0].blocks;
+        assert_eq!(blocks.len(), 2, "pitch {pitch}: {blocks:?}");
+        assert!(blocks.iter().all(|b| b.rect[3] > b.rect[1] && b.rect[1] > 0.0), "pitch {pitch}: y up: {blocks:?}");
+        assert!(blocks[0].rect[1] > blocks[1].rect[1], "pitch {pitch}: the first paragraph is the higher: {blocks:?}");
+    }
+}
+
 /// A PDF whose catalog names its language (`/Lang`) exports to Word and HTML in that language, so
 /// Word checks the spelling in it, not in English; one that names none exports as before.
 #[test]
