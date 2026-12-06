@@ -108,3 +108,14 @@ Root-Cause Review:
 - Fix strategy: `Cell.paragraphs` says each line is a paragraph; the caption's cells set it and the Word writer writes one paragraph per line.
 - Regression test: tests.rs, `a_caption_in_two_columns_is_a_one_row_table_in_its_place` (three paragraphs and two).
 - Blast radius: the Word output of caption tables; HTML, RTF and slides keep the text as before.
+
+## A row's words are one line wherever they start: `crates/ocr/src/page_layout.rs` (cluster_lines)
+
+Root-Cause Review:
+- Symptom: after the block fix, a body page's first line still types a region `Caption` (page 5 of the complaint at build 2856f2c): its text ends in a party word although the sentence goes on.
+- Root cause: the underlying fault is `cluster_lines`: words come in sorted by top, which jitters by one to three points along a row, and each joins the first line it fits; a row's first two words in that order can be further apart than a gutter (4 line heights), so they start two lines, a word between them joins only the first, and the two lines are never joined. The row is cut into fragments ("31. Plaintiff" and the rest), and a fragment ending in a party word is a caption line to `is_caption`.
+- Evidence: on the page alone at build 2856f2c, deleting the one word "Plaintiff" of that row removes the table; making every word the same height removes it too (the tops then do not jitter); a replay of the layout's line forming over the page's text lines gives the same three fragments ("31. Plaintiff", the middle of the row, its last word) for that row.
+- Scope: every row of every page; the fragments feed block forming, caption typing, and signature and list typing.
+- Fix strategy: a word that fits two lines joins them: the lines are one row.
+- Regression test: page_layout.rs, `a_row_whose_first_words_start_far_apart_is_one_line`.
+- Blast radius: every region's lines are whole rows more often, so regions and their types change on all papers (fewer fragments typed `Caption`, `Signature` or list items); the bench is the check.

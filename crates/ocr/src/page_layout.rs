@@ -189,15 +189,23 @@ fn cluster_lines(words: &[Word]) -> Vec<Line> {
     let mut lines: Vec<(Line, Rect)> = Vec::new();
     for word in boxes {
         let rect = word_rect(word);
-        let row = lines.iter().position(|(_, line)| joins_row(*line, rect));
-        match row {
-            Some(i) => {
-                if let Some((line, extent)) = lines.get_mut(i) {
-                    *extent = extent.union(rect);
-                    line.words.push(word.clone());
-                }
+        let hits: Vec<usize> = lines.iter().enumerate().filter(|(_, (_, line))| joins_row(*line, rect)).map(|(i, _)| i).collect();
+        let Some((&first, others)) = hits.split_first() else {
+            lines.push((Line { words: vec![word.clone()] }, rect));
+            continue;
+        };
+        // Words come in by their tops, which jitter by a point or two along a row, so a row's words can
+        // start two lines far apart; a word between them is one row's, and joins them.
+        for &other in others.iter().rev() {
+            let (gone, extent) = lines.remove(other);
+            if let Some((line, joined)) = lines.get_mut(first) {
+                *joined = joined.union(extent);
+                line.words.extend(gone.words);
             }
-            None => lines.push((Line { words: vec![word.clone()] }, rect)),
+        }
+        if let Some((line, extent)) = lines.get_mut(first) {
+            *extent = extent.union(rect);
+            line.words.push(word.clone());
         }
     }
     for (line, _) in &mut lines {
@@ -568,6 +576,18 @@ mod tests {
         page.words.extend(words_at("COUNTY OF NEW YORK", 72.0, 72.0 + 9.6, 16.0));
         let regions = analyze_page(&page.words, page.size, None);
         assert_eq!(regions.iter().map(|r| r.lines.len()).collect::<Vec<_>>(), vec![1, 1]);
+    }
+
+    /// A row's words come in by their tops, which jitter along it: the first two can stand further
+    /// apart than a gutter, and the words between them then belong to both. The row is one line.
+    #[test]
+    fn a_row_whose_first_words_start_far_apart_is_one_line() {
+        let word = |left: f32, top: f32, right: f32| Word::new("w", [left, top, right, top + 12.0], "ocrs");
+        let words =
+            vec![word(0.0, 100.0, 40.0), word(230.0, 100.0, 270.0), word(45.0, 100.1, 100.0), word(105.0, 100.2, 160.0), word(165.0, 100.3, 225.0)];
+        let regions = analyze_page(&words, (612.0, 792.0), None);
+        let rows: Vec<usize> = regions.iter().flat_map(|r| &r.lines).map(|line| line.words.len()).collect();
+        assert_eq!(rows, vec![5], "{regions:?}");
     }
 
     /// A caption block sits in the top of the page; body lines that chain from there down the page
