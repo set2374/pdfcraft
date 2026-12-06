@@ -353,7 +353,7 @@ fn role_of(line: &Placed, frame: &Frame) -> Role {
 fn title_shaped(line: &Placed, frame: &Frame) -> bool {
     let text = line.text.trim();
     let words = text.split_whitespace().count();
-    let ends_sentence = text.ends_with(|c: char| matches!(c, '.' | ',' | ';' | ':'));
+    let ends_sentence = text.ends_with(['.', ',', ';', ':']);
     frame.centred(line)
         && (line.right - line.left) < TITLE_WIDTH * frame.width()
         && (1..=TITLE_WORDS).contains(&words)

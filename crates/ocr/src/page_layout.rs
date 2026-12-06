@@ -167,7 +167,7 @@ pub fn caption_columns(lines: &[Line], kinds: &[RegionKind], page_height: f32) -
 /// The lowest `top` a caption starts at: [`CAPTION_TOP`] of the page's height, `None` for a height
 /// that cannot say.
 fn page_height_limit(page_height: f32) -> Option<f32> {
-    (page_height.is_finite() && page_height > 0.0).then(|| CAPTION_TOP * page_height)
+    (page_height.is_finite() && page_height > 0.0).then_some(CAPTION_TOP * page_height)
 }
 
 /// The page's height when it is a usable measurement (`None` for a zero, negative or non-finite
