@@ -153,7 +153,7 @@ pub fn caption_columns(lines: &[Line], kinds: &[RegionKind], page_height: f32) -
     }
     // A title column holds text, not a mark: one line may be all it has (an index number), but a speck
     // at the page margin that stands higher than the line before it is not the caption's right half.
-    if !right.iter().filter_map(|&i| rects.get(i)).any(|line| line.width() >= MARK_WIDTH * line.height()) {
+    if !right.iter().filter_map(|&i| rects.get(i)).any(|line| line.width() >= crate::reading_order::NARROW * line.height()) {
         return Vec::new();
     }
     let gutter = right.iter().filter_map(|&i| rects.get(i)).map(|line| line.left).fold(first.left, f32::min);
@@ -369,11 +369,13 @@ pub(crate) fn is_list_item(text: &str) -> bool {
     after.is_empty() || after.starts_with(char::is_whitespace)
 }
 
-/// Whether a region is the party/caption block: lines of the top [`CAPTION_TOP`] of the page
+/// Whether a region is the party/caption block: lines within the top [`CAPTION_TOP`] of the page
 /// that name a court, a party or the `against` between them.
 fn is_caption(lines: &[Line], rect: Rect, page_height: Option<f32>) -> bool {
     let Some(height) = page_height else { return false };
-    lines.len() >= 2 && rect.top <= CAPTION_TOP * height && lines.iter().any(|l| is_caption_line(&l.text()))
+    // The whole block sits in the band, not only its first line: lines that chain down the page (body
+    // paragraphs a line apart are one block) are no caption for ending in a party word.
+    lines.len() >= 2 && rect.bottom <= CAPTION_TOP * height && lines.iter().any(|l| is_caption_line(&l.text()))
 }
 
 /// Whether the line is one a caption block is made of.
@@ -411,10 +413,6 @@ const LINE_OVERLAP: f32 = 0.35;
 /// Lines of one block share at least this much of the narrower one's width; blocks side by side
 /// (columns, a name against its role) do not, and stay apart.
 const COLUMN_OVERLAP: f32 = 0.25;
-
-/// A line narrower than this many of its heights is a mark (a speck, a stray letter), not text; the
-/// same measure `reading_order` takes for a mark beside a line of text.
-const MARK_WIDTH: f32 = 3.0;
 
 /// The top fraction of the page a party/caption block sits in.
 const CAPTION_TOP: f32 = 0.40;
@@ -570,6 +568,22 @@ mod tests {
         page.words.extend(words_at("COUNTY OF NEW YORK", 72.0, 72.0 + 9.6, 16.0));
         let regions = analyze_page(&page.words, page.size, None);
         assert_eq!(regions.iter().map(|r| r.lines.len()).collect::<Vec<_>>(), vec![1, 1]);
+    }
+
+    /// A caption block sits in the top of the page; body lines that chain from there down the page
+    /// (a line apart, one block) are not a caption because one of them ends in a party word.
+    #[test]
+    fn a_block_that_runs_down_the_page_is_not_a_caption_for_a_party_word() {
+        let page = |lines: usize| {
+            let mut words = Vec::new();
+            for n in 0..lines {
+                let text = if n + 1 == lines { "the claim that was brought by the Plaintiff" } else { "some words of the body of a paragraph here" };
+                words.extend(words_at(text, 72.0, 72.0 + 16.0 * n as f32, 12.0));
+            }
+            words
+        };
+        assert_eq!(kinds(&analyze_page(&page(6), (612.0, 792.0), None)), vec![RegionKind::Caption], "six lines, in the band");
+        assert_eq!(kinds(&analyze_page(&page(24), (612.0, 792.0), None)), vec![RegionKind::Text], "twenty-four lines run down the page");
     }
 
     /// A recogniser can report boxes that are not boxes; they are left out rather than allowed

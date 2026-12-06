@@ -67,3 +67,14 @@ Root-Cause Review:
 ## Cutting found lines at a wide space (tried, reverted)
 
 A cut of the line finder's lines at spaces wider than 1.5 line heights (reading_order.rs, commit dc6d7dddf) was built and measured at 48055fc and removed: it changed which lines the recogniser reads (words out of place 31 to 56 on the five papers, lost sentence-final periods) and ended the column read of the caption it was written for early (the gutter of the first row sat at a different place from the rows under it), so the title's rows were read after the parties'. The cause it addressed (the line finder joining a row's two halves across a stray mark in the gutter, 27 points against word spaces of 4) stands unfixed.
+
+## A caption is a block in the top of the page: `crates/ocr/src/page_layout.rs` (is_caption)
+
+Root-Cause Review:
+- Symptom: lines of a page of body paragraphs are typed `Caption` (page 5 of the complaint at build 48055fc, and at cd5b3d9), which makes each of them a paragraph of its own and let a margin mark pass for the right half of a caption.
+- Root cause: the underlying fault is `is_caption`: it types a region `Caption` when the region's first line is in the top 40 percent of the page and any of its lines ends in a party word, and a region is a chain of lines (each within a line's gap of the one above), so on a page of paragraphs a region runs from the top 40 percent down to the bottom of the page. One line ending in "Plaintiff" or "Defendant" anywhere in the chain types all of it.
+- Evidence (the page alone, edited in its text layer and exported by the shipped build): with the lines' heights all made equal the stray caption table is still there, so jitter in word heights, and the row fragments it could cause, is not needed; dropping the party words of the top 40 percent (four of them) leaves it; dropping those down to 253 points above the page bottom (about 540 points from the top) removes it. A region that starts in the band and is typed by words 540 points down is the region running down the page. `previous` is not the origin: `is_caption` does not read it, it only decides whether a margin region is a header or footer, and no word of the five papers lies in either margin band (0 of 9,000), so passing the previous page would change nothing here.
+- Scope: any page whose body paragraphs chain from the top of the page (a continuation page, a page of numbered paragraphs) and have a line ending in a party word. A real caption is a block of its own, and may sit on a later page.
+- Fix strategy: the block must lie in the band, not only start in it (`rect.bottom <= CAPTION_TOP * height`), as the constant's own doc says ("a party/caption block sits in").
+- Regression test: page_layout.rs, `a_block_that_runs_down_the_page_is_not_a_caption_for_a_party_word`.
+- Blast radius: a caption merged into the body's chain (the lines under it a line's gap apart) loses its type; the three captions of the bench are the check.

@@ -70,7 +70,7 @@ const GUTTER: f32 = 0.5;
 const OVERHANG: f32 = 0.5;
 
 /// A line narrower than this many of its heights is a mark, not a column of text.
-const NARROW: f32 = 3.0;
+pub(crate) const NARROW: f32 = 3.0;
 
 /// `lines` (each a line's word boxes) in reading order.
 pub(crate) fn sorted(lines: Vec<Vec<RotatedRect>>) -> Vec<Vec<RotatedRect>> {
