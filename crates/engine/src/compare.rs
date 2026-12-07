@@ -414,6 +414,10 @@ fn synthesized_page(
 /// page past it (a hostile file's glyph-per-row page) keeps its blocks as body text.
 const MAX_CLASSIFIED_ROWS: usize = 4000;
 
+/// How much larger than the page's text a line is set to be a heading by size (the synthesizer's
+/// own test, `HEADING_SCALE`).
+const HEADING_SCALE: f64 = 1.2;
+
 /// A text block's visual rows as (text, box): the block's own rows where it knows their boxes, and
 /// the block as one row where it does not.
 fn rows_of(b: &pdfcraft_edit::TextBlock) -> Vec<Piece> {
@@ -501,17 +505,38 @@ fn native_blocks(
                 let space = [own.first().is_some_and(|p| p.spaced[0]), own.last().is_some_and(|p| p.spaced[1])];
                 (joined, rect, space)
             };
+            let size = body.filter(|_| b.invisible).unwrap_or(b.size * unit);
             let (kind, order, metrics) = match placed(at + from) {
                 Some((order, first, r)) => match r.paragraphs.get(order) {
-                    Some((paragraph, _, _)) => {
+                    Some((paragraph, _, members)) => {
                         let item = matches!(paragraph.kind, ParagraphKind::Numbered(_) | ParagraphKind::PointHeading { .. });
-                        let metrics = Metrics {
-                            indent_left: paragraph.indent_left,
-                            indent_first: if first { paragraph.indent_first } else { 0.0 },
-                            centred: paragraph.centred,
-                            line_spacing: paragraph.line_spacing,
+                        // A heading found from capitals alone is the scan's evidence of emphasis,
+                        // which a scan cannot show; a text page shows it: a line set in neither bold
+                        // nor a larger size than the page's text is not a heading.
+                        let unemphasised = matches!(paragraph.kind, ParagraphKind::SectionHeading { .. })
+                            && !b.bold
+                            && !bold
+                            && !body.is_some_and(|body| size >= HEADING_SCALE * body);
+                        // Where a paragraph's lines start is where its wrapped lines start; a
+                        // paragraph of one line has none, so its offset is the first line's own
+                        // (the margin is where a wrapped line would go back to). A centred
+                        // paragraph is placed by its alignment, not by an indent.
+                        let (indent_left, indent_first) = if paragraph.centred {
+                            (0.0, 0.0)
+                        } else if members.len() <= 1 {
+                            (0.0, paragraph.indent_left + paragraph.indent_first)
+                        } else {
+                            (paragraph.indent_left, if first { paragraph.indent_first } else { 0.0 })
                         };
-                        (if first || !item { paragraph.kind } else { ParagraphKind::Body }, order, metrics)
+                        let metrics = Metrics { indent_left, indent_first, centred: paragraph.centred, line_spacing: paragraph.line_spacing };
+                        let kind = if unemphasised {
+                            ParagraphKind::Body
+                        } else if first || !item {
+                            paragraph.kind
+                        } else {
+                            ParagraphKind::Body
+                        };
+                        (kind, order, metrics)
                     }
                     None => (ParagraphKind::Body, 0, Metrics::default()),
                 },
@@ -521,7 +546,7 @@ fn native_blocks(
                 space_around,
                 text: text_of,
                 rect: visible_rect(rect),
-                size: body.filter(|_| b.invisible).unwrap_or(b.size * unit),
+                size,
                 bold,
                 italic,
                 color: b.color,

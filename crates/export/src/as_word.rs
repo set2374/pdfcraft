@@ -409,6 +409,16 @@ fn heading_style(level: u8) -> String {
 fn list_props(num: Option<u32>, runs: &[Run]) -> ParaProps {
     let mut props = block_props(runs);
     props.numbering = num.filter(|n| *n != 0).map(|num| NumRef { num, level: 0 });
+    // A list paragraph with no indent of its own takes the list level's (a hanging indent), so a
+    // measured indent of none must be written as none: the producer's geometry decides, not the
+    // list's default.
+    if props.numbering.is_some()
+        && let Some(m) = runs.first().map(|r| r.block.metrics)
+    {
+        let exact = |v: f32| if v.is_finite() { v.clamp(-1584.0, 1584.0) } else { 0.0 };
+        props.indent_left = Some(exact(m.indent_left));
+        props.indent_first = Some(exact(m.indent_first));
+    }
     props
 }
 

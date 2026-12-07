@@ -2158,3 +2158,25 @@ fn every_picture_of_a_page_is_written_exactly_once() {
         assert_eq!(pictures, written);
     }
 }
+
+/// Two blocks on consecutive lines that the synthesizer put in one paragraph are two lines of one
+/// paragraph: where the line wraps there is a word space, not a glued word.
+#[test]
+fn blocks_on_consecutive_lines_of_one_paragraph_keep_a_word_space() {
+    let line = |text: &str, y: f64, order: usize| Block { rect: [72.0, y, 500.0, y + 12.0], order, ..typed_block(ParagraphKind::Body, text, 0.0) };
+    let page = typed_page(vec![line("alpha", 700.0, 3), line("beta", 686.0, 3)]);
+    let doc = craft_docx::read(&docx(std::slice::from_ref(&page), "Wrap")).unwrap();
+    let texts: Vec<String> = body_paragraphs(&doc).iter().map(|p| p.plain_text()).filter(|t| !t.is_empty()).collect();
+    assert_eq!(texts, ["alpha beta"]);
+}
+
+/// A numbered paragraph the producer measured with no indent is written with none, not with the
+/// list level's own hanging indent.
+#[test]
+fn a_numbered_paragraph_measured_at_the_margin_is_written_at_the_margin() {
+    let p = typed_page(vec![typed_block(ParagraphKind::Numbered(Decimal), "1. The first numbered item", 700.0)]);
+    let xml = part(&docx(std::slice::from_ref(&p), "Points"), "word/document.xml");
+    let at = xml.find("<w:numPr>").expect("a list paragraph");
+    let para = &xml[xml[..at].rfind("<w:p>").or_else(|| xml[..at].rfind("<w:p ")).unwrap_or(0)..];
+    assert!(para[..para.find("</w:pPr>").unwrap_or(para.len())].contains("<w:ind "), "{para}");
+}

@@ -16170,3 +16170,31 @@ fn inline_conversions_refuse_office_documents_without_running_libreoffice() {
     assert_eq!(s.convert_to_pdf_inline("notes.txt", &Arc::new(b"hello".to_vec())).unwrap().0, SourceKind::Text);
     assert!(s.as_pdf_inline("scan.jpg", &Arc::new(jpeg_bytes())).unwrap().starts_with(b"%PDF-"));
 }
+
+/// What a text page shows that a scan cannot: a line of capitals set in neither bold nor a larger
+/// size is not a heading, while one set in bold is. A paragraph of one line has no wrapped line to
+/// say where its left edge is, so its offset from the margin is its first line's.
+#[test]
+fn a_text_pages_emphasis_and_one_line_offsets_are_read_from_the_page() {
+    use pdfcraft_export::ParagraphKind;
+    let body = [
+        "The moving papers set out the facts and the law in full, and the motion",
+        "should be granted as asked in the notice of motion, with the costs of the",
+        "motion and such other relief as the Court holds fit and proper in these",
+    ];
+    for offset in [108.0, 144.0, 216.0] {
+        let mut lines: Vec<(&str, f64, f64, f64, bool)> = body.iter().enumerate().map(|(i, t)| (*t, 12.0, 72.0, 100.0 + 14.0 * i as f64, false)).collect();
+        lines.push(("This single line stands apart from the paragraph above it", 12.0, offset, 180.0, false));
+        lines.push(("PLAIN CAPITALS ONLY HERE", 12.0, 72.0, 240.0, false));
+        lines.push(("BOLD CAPITALS ONLY HERE", 12.0, 72.0, 300.0, true));
+        let mut s = Session::new();
+        let id = s.open("emphasis.pdf", None, Arc::new(lines_pdf(&lines)), None).unwrap();
+        let page = s.get(id).unwrap().export_pages().remove(0);
+        let find = |needle: &str| page.blocks.iter().find(|b| b.text.contains(needle)).unwrap_or_else(|| panic!("{needle}: {:?}", page.blocks));
+        let single = find("single line");
+        assert_eq!(single.metrics.indent_left, 0.0, "offset {offset}: {single:?}");
+        assert!((single.metrics.indent_first - (offset as f32 - 72.0)).abs() < 1.5, "offset {offset}: {single:?}");
+        assert_eq!(find("PLAIN CAPITALS").kind, ParagraphKind::Body, "offset {offset}");
+        assert!(matches!(find("BOLD CAPITALS").kind, ParagraphKind::SectionHeading { .. }), "offset {offset}");
+    }
+}

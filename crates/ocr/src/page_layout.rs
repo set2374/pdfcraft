@@ -145,9 +145,18 @@ fn split_at_signature(block: (Vec<Line>, Rect)) -> Vec<(Vec<Line>, Rect)> {
 pub fn caption_columns(lines: &[Line], kinds: &[RegionKind], page_height: f32) -> Vec<usize> {
     let rects: Vec<Rect> = lines.iter().map(line_rect).collect();
     let Some(limit) = page_height_limit(page_height) else { return Vec::new() };
-    let jump = (1..rects.len()).find(|&i| match (rects.get(i), rects.get(i - 1)) {
-        (Some(line), Some(before)) => line.top < before.top - 0.5 * line.height(),
-        _ => false,
+    // The right column starts at the first line that stands higher than the one before it AFTER a
+    // caption line: a producer may draw lines of the page's margins first (a word processor writes
+    // the page number before the body), and the step up from those to the top of the page is not a
+    // column.
+    let mut seen_caption = false;
+    let jump = (1..rects.len()).find(|&i| {
+        seen_caption |= kinds.get(i - 1) == Some(&RegionKind::Caption);
+        seen_caption
+            && match (rects.get(i), rects.get(i - 1)) {
+                (Some(line), Some(before)) => line.top < before.top - 0.5 * line.height(),
+                _ => false,
+            }
     });
     let Some(start) = jump else { return Vec::new() };
     let (Some(first), Some(before)) = (rects.get(start), rects.get(start - 1)) else { return Vec::new() };
@@ -688,6 +697,22 @@ mod tests {
         for gutter in [250.0, 300.0, 338.0, 380.0] {
             let lines = lines_of(&caption_rows(gutter, 0.0));
             assert_eq!(caption_columns(&lines, &caption_kinds(), 792.0), vec![2, 3, 4, 5, 6, 7], "gutter {gutter}");
+        }
+    }
+
+    /// A producer that draws a margin line first (a page number) and the body after it does not
+    /// hide the caption: the step up from the margin to the top of the page is not a column, wherever
+    /// the margin line stands or however many there are.
+    #[test]
+    fn a_margin_line_drawn_before_the_caption_does_not_hide_its_columns() {
+        for margin in [vec![("12", 300.0, 740.0)], vec![("12", 300.0, 740.0), ("Page footer text", 200.0, 752.0)]] {
+            let lead = margin.len();
+            let mut rows = margin;
+            rows.extend(caption_rows(338.0, 0.0));
+            let mut kinds = vec![RegionKind::Text; lead];
+            kinds.extend(caption_kinds());
+            let expected: Vec<usize> = [2, 3, 4, 5, 6, 7].iter().map(|i| i + lead).collect();
+            assert_eq!(caption_columns(&lines_of(&rows), &kinds, 792.0), expected, "{lead} margin lines first");
         }
     }
 
