@@ -582,6 +582,9 @@ enum Join {
     /// The first piece is the item's typed marker, drawn as a text object of its own (a tab
     /// before the text): the pair is one first line, in the style of the text.
     Label,
+    /// The second piece is a later row of the paragraph in the first piece's style, which the
+    /// page's blocks left as a block of its own.
+    Row,
 }
 
 /// Whether `next`, the second piece of its paragraph, goes with `head`, the first.
@@ -592,9 +595,15 @@ fn joins(head: &Cut, next: &Cut) -> Option<Join> {
         h.kind,
         ParagraphKind::Body | ParagraphKind::Numbered(_) | ParagraphKind::PointHeading { .. } | ParagraphKind::SectionHeading { .. }
     );
+    if !flowing || (h.rotation - n.rotation).abs() > 0.01 {
+        return None;
+    }
     let first = |cut: &Cut| cut.owner.is_some_and(|(_, first)| first);
-    let label = h.text.split_whitespace().count() == 1 && pdfcraft_ocr::marker_led(&h.text);
-    (flowing && (h.rotation - n.rotation).abs() <= 0.01 && first(head) && first(next) && label).then_some(Join::Label)
+    if first(head) && first(next) {
+        return (h.text.split_whitespace().count() == 1 && pdfcraft_ocr::marker_led(&h.text)).then_some(Join::Label);
+    }
+    let alike = (h.size - n.size).abs() < 0.01 && h.bold == n.bold && h.italic == n.italic && h.color == n.color;
+    (alike && !first(next) && (n.kind == ParagraphKind::Body || n.kind == h.kind)).then_some(Join::Row)
 }
 
 /// Puts `next` to `head` as `how` says.
@@ -604,6 +613,21 @@ fn absorb(head: &mut Cut, next: Cut, how: Join) {
         Join::Label => {
             h.text = format!("{} {}", h.text.trim(), n.text);
             (h.size, h.bold, h.italic, h.color) = (n.size, n.bold, n.italic, n.color);
+        }
+        Join::Row => {
+            // Pieces on one line are the runs of a line the producer split (a word space or a
+            // kerning mark ends a text object), spaced as the writer spaces its runs; a piece on
+            // a later line is the paragraph wrapped, a hyphen at the break joining the word.
+            if pdfcraft_export::on_one_line(head.ends[1], next.ends[0]) {
+                if h.space_around[1] || n.space_around[0] || next.ends[0][0] - head.ends[1][2] > n.size * pdfcraft_export::WORD_GAP {
+                    h.text.push(' ');
+                }
+            } else if h.text.ends_with('-') {
+                h.text.pop();
+            } else {
+                h.text.push(' ');
+            }
+            h.text.push_str(&n.text);
         }
     }
     h.rect = [h.rect[0].min(n.rect[0]), h.rect[1].min(n.rect[1]), h.rect[2].max(n.rect[2]), h.rect[3].max(n.rect[3])];

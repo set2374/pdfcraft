@@ -16296,3 +16296,47 @@ fn a_typed_number_and_its_text_are_one_block_of_the_paragraph() {
     let xml = docx_part(&s.get(id).unwrap().export_office(compare::OfficeFormat::Docx), "word/document.xml");
     assert_eq!(xml.matches("<w:numPr>").count(), 3, "{xml}");
 }
+
+/// The rows of a paragraph that the page's blocks cut apart (the first row starts to the right of
+/// the wrapped ones and stops short of where they end, so no edge or middle of the first row lines up
+/// with the row below, and the page's double spacing is wider than a block's own join allows) are
+/// one block, in a paragraph with a typed number and in one without, at either first-line indent.
+#[test]
+fn the_rows_of_one_paragraph_are_one_block_whatever_cut_them() {
+    use pdfcraft_export::ParagraphKind;
+    let (pdf, numbered) = numbered_papers();
+    let mut s = Session::new();
+    let id = s.open("numbered.pdf", None, Arc::new(pdf), None).unwrap();
+    let page = s.get(id).unwrap().export_pages().remove(0);
+    let texts: Vec<&str> = page.blocks.iter().map(|b| b.text.as_str()).collect();
+    for (n, rows) in numbered.iter().enumerate() {
+        let want = format!("{}. {}", n + 1, rows.join(" "));
+        let found: Vec<_> = page.blocks.iter().filter(|b| b.text == want).collect();
+        assert_eq!(found.len(), 1, "numbered paragraph {}: {texts:?}", n + 1);
+        assert!(matches!(found[0].kind, ParagraphKind::Numbered(_)), "{:?}", found[0]);
+    }
+    assert_eq!(page.blocks.len(), 3, "{texts:?}");
+    // The same paragraphs without a number: a first-line indent only.
+    for (indent, chars) in [(108.0, 47), (144.0, 41)] {
+        let mut lines = Vec::new();
+        let mut paragraphs = Vec::new();
+        let mut top = 150.0;
+        for n in 0..3 {
+            let rows = [invented_words(chars, n), invented_words(65, n + 1), invented_words(65, n + 2), invented_words(20, n + 3)];
+            lines.push((rows[0].clone(), 0, 12.0, indent, top));
+            for (i, row) in rows.iter().enumerate().skip(1) {
+                lines.push((row.clone(), 0, 12.0, 72.0, top + 28.0 * i as f64));
+            }
+            paragraphs.push(rows.join(" "));
+            top += 28.0 * 4.0;
+        }
+        let mut s = Session::new();
+        let id = s.open("indented.pdf", None, Arc::new(fonts_pdf(&["Courier"], &lines)), None).unwrap();
+        let page = s.get(id).unwrap().export_pages().remove(0);
+        let texts: Vec<&str> = page.blocks.iter().map(|b| b.text.as_str()).collect();
+        for want in &paragraphs {
+            assert_eq!(page.blocks.iter().filter(|b| &b.text == want).count(), 1, "indent {indent}: {texts:?}");
+        }
+        assert_eq!(page.blocks.len(), 3, "indent {indent}: {texts:?}");
+    }
+}
