@@ -2196,9 +2196,9 @@ fn scanned_caption_lines_with_overlapping_boxes_stay_separate_lines() {
         ..typed_page(vec![
             column("PARTY ONE", 72.0, 113.0, 12.0, 0),
             column("PARTY TWO", 72.0, 128.0, 12.0, 1),
-            column("AB", 338.0, 113.0, 30.0, 2),
+            column("AB", 338.0, 113.0, 20.0, 2),
             column("CD", 338.0, 125.0, 14.0, 3),
-            column("EF", 338.0, 133.0, 20.0, 4),
+            column("EF", 338.0, 131.0, 20.0, 4),
         ])
     };
     let tables = docx_tables(&docx(std::slice::from_ref(&page), "Caption"));
