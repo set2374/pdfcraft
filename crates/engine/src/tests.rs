@@ -16183,7 +16183,8 @@ fn a_text_pages_emphasis_and_one_line_offsets_are_read_from_the_page() {
         "motion and such other relief as the Court holds fit and proper in these",
     ];
     for offset in [108.0, 144.0, 216.0] {
-        let mut lines: Vec<(&str, f64, f64, f64, bool)> = body.iter().enumerate().map(|(i, t)| (*t, 12.0, 72.0, 100.0 + 14.0 * i as f64, false)).collect();
+        let mut lines: Vec<(&str, f64, f64, f64, bool)> =
+            body.iter().enumerate().map(|(i, t)| (*t, 12.0, 72.0, 100.0 + 14.0 * i as f64, false)).collect();
         lines.push(("This single line stands apart from the paragraph above it", 12.0, offset, 180.0, false));
         lines.push(("PLAIN CAPITALS ONLY HERE", 12.0, 72.0, 240.0, false));
         lines.push(("BOLD CAPITALS ONLY HERE", 12.0, 72.0, 300.0, true));
