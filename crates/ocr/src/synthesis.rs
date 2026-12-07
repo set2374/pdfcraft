@@ -888,11 +888,14 @@ mod tests {
     /// not a paragraph of its own.
     #[test]
     fn a_headings_last_word_on_its_own_line_is_part_of_it() {
-        let paragraphs =
-            synthesize(&[region(RegionKind::Text, 0, vec![words_at("DEMAND FOR TRIAL BY", LEFT, 200.0, BODY), words_at("JURY", LEFT, 218.0, BODY)])]);
+        let paragraphs = synthesize(&[region(
+            RegionKind::Text,
+            0,
+            vec![words_at("SCHEDULE OF ITEMS FOR", LEFT, 200.0, BODY), words_at("REVIEW", LEFT, 218.0, BODY)],
+        )]);
         assert_eq!(paragraphs.len(), 1, "{paragraphs:?}");
         assert!(matches!(paragraphs[0].kind, ParagraphKind::SectionHeading { .. }), "{paragraphs:?}");
-        assert_eq!(paragraphs[0].text, "DEMAND FOR TRIAL BY JURY");
+        assert_eq!(paragraphs[0].text, "SCHEDULE OF ITEMS FOR REVIEW");
     }
 
     /// A numbered item's wrapped lines are one item, not one item plus body text.

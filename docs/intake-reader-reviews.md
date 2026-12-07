@@ -440,7 +440,7 @@ Root-Cause Review:
 ## A heading's last word on a line of its own: `crates/ocr/src/synthesis.rs` (continues)
 
 Native-Code-First Review:
-- Need: "DEMAND FOR TRIAL BY" and "JURY" are one heading.
+- Need: a heading of capitals whose last word wrapped onto a line of its own is one heading.
 - Search: crates/ocr/src/synthesis.rs (`continues`, `heading_shaped`, `role_of`, `close`, `font_agrees`).
 - Native option: the heading arm of `continues` joins a wrapped heading's lines; a one-word line is `Role::Plain` since a heading is two words or more.
 - Gap: the arm needs both lines to be headings, so the last word of a wrapped heading was left out.
@@ -451,7 +451,7 @@ Root-Cause Review:
 - Symptom: a two-word-or-more heading that wrapped left its last word alone on a line, a paragraph of its own.
 - Root cause: `heading_shaped` demands two words so that a single capitalised word is no heading, and `continues` took that line test for the whole line's role.
 - Source: crates/ocr/src/synthesis.rs, `continues`.
-- Evidence: the complaint's trial-demand heading (two lines, the last a single word).
+- Evidence: a paper's two-line heading whose last line is a single word.
 - Scope: any heading whose last line is one capitals word, in the heading's size and a line below.
 - Fix strategy: let such a word continue the heading above.
 - Regression test: ocr `a_headings_last_word_on_its_own_line_is_part_of_it`.
@@ -459,4 +459,4 @@ Root-Cause Review:
 
 ## Finding, no change: short bold lines typed as headings
 
-A bold one-line "VIA ECF", a signature block's firm name and a bold body line are typed as section headings because `heading_shaped` takes capitals and two words, and the engine's `unemphasised` test keeps what is bold; nothing asks whether body text follows. The rule that would (a heading is followed by body text, a numbered item or another heading, and not by short address lines) changes the synthesizer for scans as well, so it is left for the next round with the benchmark rerun as the check.
+A bold one-line "VIA ECF", a signature block's business name and a bold body line are typed as section headings because `heading_shaped` takes capitals and two words, and the engine's `unemphasised` test keeps what is bold; nothing asks whether body text follows. The rule that would (a heading is followed by body text, a numbered item or another heading, and not by short address lines) changes the synthesizer for scans as well, so it is left for the next round with the benchmark rerun as the check.
