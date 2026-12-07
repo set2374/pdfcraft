@@ -255,3 +255,17 @@ Root-Cause Review:
 - Fix strategy: correct each at the place the wrong value is made, on the text-page path (1 and 4 also on the scan path: 1 changes only a page whose first step up has no caption line before it, 4 only a list paragraph measured at none).
 - Regression test: the three tests above; existing caption, heading and list tests are the check that scans are otherwise unchanged.
 - Blast radius: scanned pages with a numbered paragraph at no indent now write that, not the list's hanging indent; text pages' one-line paragraphs; heading styles on text pages. Not measured here: no Rust build on this Mac; the five-paper and 2011-scan reruns are the check.
+
+## A scan's caption lines are not the runs of one line: `crates/export/src/layout.rs` (caption_lines)
+
+Root-Cause Review:
+- Symptom: on a scanned order, six one-line paragraphs of the caption area's column became two, their fragments glued with no space (word count down by four), against the build before the text-page work.
+- Reproduction: the export test `scanned_caption_lines_with_overlapping_boxes_stay_separate_lines` (one block per line, boxes that overlap the neighbours' by more than half).
+- Source: crates/export/src/layout.rs, `caption_lines`, written for the runs of a text page's line: it joined consecutive caption blocks whose boxes share a line (`on_one_line`, over half the shorter height) with a space only where the source or a gap said so.
+- Root cause: the join assumed that boxes that overlap are one line, which is true of a text page's runs and false of a scan: a scan's caption column is one block per recognised line, and the boxes of small recognised fragments are taller than their spacing. The producer's own identity for a line was available and not used: the runs of one line are the blocks it gave one `order`.
+- Evidence: the page has no visible text at all (its page content is one picture), so it takes the scan path; the only change on that path is this join; the glued tokens are exactly the fragments of consecutive caption lines.
+- Scope: any caption column of a scan whose recognised lines' boxes overlap; text pages are unchanged because their runs of one line share an order.
+- Fix: join only blocks of the same `order` that share a line.
+- Fix strategy: use the producer's line identity instead of the geometry alone, at the one place the cell's lines are made.
+- Regression test: the export test above, and `a_text_pages_caption_runs_make_one_paragraph_per_row` for text pages.
+- Blast radius: scan caption cells return to one paragraph per recognised line, as before the text-page work.
