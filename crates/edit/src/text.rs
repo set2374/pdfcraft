@@ -240,6 +240,7 @@ mod tests {
             reflow_text: text.into(),
             spans: Vec::new(),
             invisible: false,
+            standalone: false,
         }
     }
 

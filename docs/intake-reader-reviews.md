@@ -338,3 +338,33 @@ Root-Cause Review:
 - Generalization: any family name a PDF carries, subset-tagged or not, with or without a style or PostScript suffix, is written as `font_family` reads it; a block with none writes none.
 - Regression test: export tests.rs `a_blocks_font_is_the_family_of_its_runs` and engine tests.rs `a_text_pages_fonts_reach_the_word_runs`; every existing literal of `Block` and `Cell` carries an empty font, the existing tests are the check that the body font is kept for them.
 - Blast radius: the Word output of every text PDF: runs now name their family (the file's fonts follow the PDF's); HTML, RTF and PowerPoint writers are not changed. A family the reader's machine does not have is substituted by Word as for any file. Not run here: no Rust build on this Mac; the hosted build is the check.
+
+## A row the grouping made a block of by rule stays a paragraph: `crates/edit/src/text_regions/grouping.rs` (group_reading_blocks), `crates/engine/src/compare.rs` (joins)
+
+Native-Code-First Review:
+- Need: a dotted-leader entry (a contents line) stays its own paragraph when the rows of a paragraph are put together, as it was before the row join.
+- Search: crates/edit/src/text_regions/grouping.rs (`group_reading_blocks`, `leader_entry`), crates/edit/src/text/blocks.rs (`TextBlock`), crates/engine/src/compare.rs (`joins`, `join_pieces`), crates/ocr/src/synthesis.rs (`continues`, `short`, `close`), crates/engine/src/tests.rs `exporting_office_keeps_dotted_leader_entries_as_paragraphs`, crates/edit/Cargo.toml and crates/engine/Cargo.toml (no new dependency).
+- Native option: the grouping already decides that a leader entry is one row on its own ("do not merge neighbouring entries"); that decision is kept and handed on, and the synthesizer is left as it is.
+- Gap: the decision was dropped at the block: a block has no field that says it is a whole paragraph by rule, and the synthesizer reads two full-width lines a line apart as wrapped text, as it must for a justified paragraph.
+- Decision: extend: one flag on `TextBlock` (`standalone`), set where the grouping makes the leader entry's block, and one test in `joins`.
+- Duplication check: the leader rule stays in the one place that has it; the join does not learn what a leader is and the synthesizer is given no second line rule.
+
+Root-Cause Review:
+- Symptom: the existing test for contents entries failed after the row join: three dotted-leader entries came out as one paragraph.
+- Reproduction: engine tests.rs `exporting_office_keeps_dotted_leader_entries_as_paragraphs` (existing), which failed on the hosted build of the row join.
+- Source: crates/engine/src/compare.rs, `joins`: the row join trusted the synthesizer's paragraph for blocks whose cut was deliberate, and crates/edit/src/text_regions/grouping.rs, `group_reading_blocks`, which made each entry a block on purpose and recorded nothing of it.
+- Root cause: the rows of a leader entry fill the width and stand a line apart, which is also what a justified paragraph's wrapped rows look like, so no geometry tells them apart; the only evidence is the grouping's own rule, and it was discarded when the block was made.
+- Evidence: the failing test; the entries' rows (each ends at the page-number column, so none is short); `group_reading_blocks` making each entry its own block.
+- Scope: every block the grouping makes one row of by rule (today the leader entries, at any dots, titles or page numbers); blocks cut by geometry alone are joined as before.
+- Fix strategy: carry the grouping's decision to the reader that would undo it, as a field set where it is made, instead of teaching the join to recognise dots.
+- Regression test: the existing test above, unchanged.
+- Blast radius: only leader-entry blocks, which now keep the cut they always had; the editor's blocks are unchanged except for the new field.
+
+## Finding, no source change: the fixture's first row read as a title
+
+Root-Cause Review:
+- Symptom: `the_rows_of_one_paragraph_are_one_block_whatever_cut_them` failed at the 144-point indent: the paragraph's rows stayed apart.
+- Root cause: the fixture, not the join: a first row of 41 characters starting at 144 points is centred in the text column and under 70 percent of its width, which the synthesizer's `title_shaped` reads as a title, so the paragraph was a heading and its rows are other paragraphs (the 108-point case was wider than that and passed).
+- Evidence: `title_shaped` (centred, narrower than 0.7 of the column, one to fourteen words, no closing punctuation) against the fixture's row of 295 points starting at 144; a real first row at that tab stop runs to the margin.
+- Fix strategy: the fixture's first row is 50 characters (360 points), as wide as a real first line at that stop, still stopping short of the rows below.
+- Regression test: the same test.

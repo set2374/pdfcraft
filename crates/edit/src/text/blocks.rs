@@ -37,6 +37,10 @@ pub struct TextBlock {
     /// pixels show the words. A rewrite draws the new text visibly, on top of the page when
     /// the scan is drawn after it (see [`BlockStyle::cover`]).
     pub invisible: bool,
+    /// The grouping made the block of one reading row by rule (a dotted-leader entry), so the
+    /// row is a paragraph of its own whatever its neighbours' geometry says; a reader that joins
+    /// rows into paragraphs must leave it apart.
+    pub standalone: bool,
 }
 
 impl TextBlock {

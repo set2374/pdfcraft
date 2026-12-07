@@ -16332,7 +16332,7 @@ fn the_rows_of_one_paragraph_are_one_block_whatever_cut_them() {
     }
     assert_eq!(page.blocks.len(), 3, "{texts:?}");
     // The same paragraphs without a number: a first-line indent only.
-    for (indent, chars) in [(108.0, 47), (144.0, 41)] {
+    for (indent, chars) in [(108.0, 47), (144.0, 50)] {
         let mut lines = Vec::new();
         let mut paragraphs = Vec::new();
         let mut top = 150.0;

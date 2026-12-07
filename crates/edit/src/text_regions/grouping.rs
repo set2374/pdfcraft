@@ -142,7 +142,7 @@ pub(crate) fn group_reading_blocks(lines: &[TextLine]) -> Vec<TextBlock> {
             let mut line = first.clone();
             line.text = text;
             line.rect = row.iter().map(|line| line.rect).reduce(union).unwrap_or(first.rect);
-            blocks.extend(group_layout(std::slice::from_ref(&line), false));
+            blocks.extend(group_layout(std::slice::from_ref(&line), false).into_iter().map(|block| TextBlock { standalone: true, ..block }));
             start = offset + row.len();
         }
         offset += row.len();
@@ -372,6 +372,7 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
                 rows: Vec::new(),
                 row_rects: Vec::new(),
                 invisible: true,
+                standalone: false,
             });
         }
         let Some(block) = blocks.last_mut() else { continue };

@@ -562,6 +562,7 @@ fn native_blocks(
                 },
                 owner: owner.map(|(paragraph, first, _)| (paragraph, first)),
                 ends: [row(own.first()), row(own.last())],
+                standalone: b.standalone,
             });
         }
         at += count;
@@ -576,6 +577,8 @@ struct Cut {
     block: pdfcraft_export::Block,
     owner: Option<(usize, bool)>,
     ends: [[f64; 4]; 2],
+    /// The grouping made the block a paragraph of its own ([`pdfcraft_edit::TextBlock::standalone`]).
+    standalone: bool,
 }
 
 /// How the second piece of a paragraph is put to the first.
@@ -597,7 +600,7 @@ fn joins(head: &Cut, next: &Cut) -> Option<Join> {
         h.kind,
         ParagraphKind::Body | ParagraphKind::Numbered(_) | ParagraphKind::PointHeading { .. } | ParagraphKind::SectionHeading { .. }
     );
-    if !flowing || (h.rotation - n.rotation).abs() > 0.01 {
+    if !flowing || head.standalone || next.standalone || (h.rotation - n.rotation).abs() > 0.01 {
         return None;
     }
     let first = |cut: &Cut| cut.owner.is_some_and(|(_, first)| first);
