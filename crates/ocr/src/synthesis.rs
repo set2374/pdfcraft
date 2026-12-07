@@ -400,17 +400,34 @@ fn opens_paragraph(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
     !led_by_marker && line.left - prev.left >= PARAGRAPH_INDENT * line.height()
 }
 
+/// The marker a line opens with, as its token without the brackets or the closing `.` or `)`.
+fn marker_token(text: &str) -> Option<&str> {
+    let token = text.split_whitespace().next()?;
+    token.strip_prefix('(').and_then(|t| t.strip_suffix(')')).or_else(|| token.strip_suffix('.')).or_else(|| token.strip_suffix(')'))
+}
+
 /// Whether `text` opens with a list marker: `(b)`, `iv.`, `1)`, `A.`.
 pub fn marker_led(text: &str) -> bool {
-    let Some(token) = text.split_whitespace().next() else { return false };
-    let inner = token.strip_prefix('(').and_then(|t| t.strip_suffix(')')).or_else(|| token.strip_suffix('.')).or_else(|| token.strip_suffix(')'));
-    inner.is_some_and(|t| (1..=4).contains(&t.chars().count()) && t.chars().all(char::is_alphanumeric))
+    marker_token(text).is_some_and(|t| (1..=4).contains(&t.chars().count()) && t.chars().all(char::is_alphanumeric))
+}
+
+/// Whether `text` opens a list item by a typed marker no sentence starts with: a number (`(3)`,
+/// `3)`, `3.`), or a letter or roman numeral in brackets or before a `)` (`(c)`, `d)`, `(iv)`). A
+/// letter before a full stop (`J.`) or a short word (`Dr.`) is the start of a name, not an item.
+fn opens_item(text: &str) -> bool {
+    let Some(token) = marker_token(text) else { return false };
+    let bracketed = text.split_whitespace().next().is_some_and(|t| t.ends_with(')'));
+    let numeral = (1..=3).contains(&token.len()) && token.chars().all(|c| c.is_ascii_digit());
+    let letter = bracketed && ((token.chars().count() == 1 && token.chars().all(char::is_alphabetic)) || is_roman_number(token));
+    numeral || letter
 }
 
 /// Whether `line` continues the paragraph `prev` belongs to.
 fn continues(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
     match (role_of(prev, frame), role_of(line, frame)) {
-        (Role::Numbered(_) | Role::Plain, Role::Plain) => !frame.short(prev) && close(prev, line, frame) && !opens_paragraph(prev, line, frame),
+        (Role::Numbered(_) | Role::Plain, Role::Plain) => {
+            !frame.short(prev) && close(prev, line, frame) && !opens_paragraph(prev, line, frame) && !opens_item(&line.text)
+        }
         (Role::Heading | Role::Label, Role::Heading | Role::Label) => {
             !is_list_item(&prev.text) && !is_list_item(&line.text) && font_agrees(prev.height(), line.height()) && close(prev, line, frame)
         }
@@ -810,6 +827,27 @@ mod tests {
         let numbers: Vec<Option<u32>> = paragraphs.iter().map(|p| p.number).collect();
         assert_eq!(numbers, vec![Some(1), Some(2), Some(3)]);
         assert!(paragraphs.iter().all(|p| p.text.starts_with("The ")), "{paragraphs:?}");
+    }
+
+    /// A line that opens with a typed item marker opens an item, whatever the line before it:
+    /// items of one indent that each fill the line are not one paragraph, while a line that starts
+    /// with a name or a year in brackets is a wrapped line.
+    #[test]
+    fn a_line_led_by_an_item_marker_opens_a_paragraph() {
+        let item = |marker: &str, top: f32| words_at(&format!("{marker} {BODY_LINE}"), LEFT, top, BODY);
+        let items = synthesize(&[region(RegionKind::Text, 0, vec![item("(a)", 200.0), item("(b)", 218.0), item("(iv)", 236.0), item("3)", 254.0)])]);
+        assert_eq!(items.len(), 4, "{items:?}");
+        let wrapped = |start: &str| {
+            synthesize(&[region(
+                RegionKind::Text,
+                0,
+                vec![words_at(BODY_LINE, LEFT, 200.0, BODY), words_at(&format!("{start} said so"), LEFT, 218.0, BODY)],
+            )])
+            .len()
+        };
+        for start in ["Dr.", "J.", "(2021)", "(a name)", "a."] {
+            assert_eq!(wrapped(start), 1, "{start}");
+        }
     }
 
     /// A numbered item's wrapped lines are one item, not one item plus body text.

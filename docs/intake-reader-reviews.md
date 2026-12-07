@@ -368,3 +368,24 @@ Root-Cause Review:
 - Evidence: `title_shaped` (centred, narrower than 0.7 of the column, one to fourteen words, no closing punctuation) against the fixture's row of 295 points starting at 144; a real first row at that tab stop runs to the margin.
 - Fix strategy: the fixture's first row is 50 characters (360 points), as wide as a real first line at that stop, still stopping short of the rows below.
 - Regression test: the same test.
+
+## A line led by an item marker opens a paragraph: `crates/ocr/src/synthesis.rs` (continues, opens_item)
+
+Native-Code-First Review:
+- Need: an item typed `(c)`, `(3)` or `d)` starts its own paragraph, whatever the line above it, so the row join that trusts the synthesizer's paragraphs does not fold items into the item before them.
+- Search: crates/ocr/src/synthesis.rs (`continues`, `role_of`, `decimal_marker`, `marker_led`, `opens_paragraph`, `is_roman_number`), crates/ocr/src/page_layout.rs (`is_list_item`), crates/engine/src/compare.rs (`joins`), crates/ocr/Cargo.toml (no new dependency).
+- Native option: `continues` already ends a paragraph at a decimal-numbered line (`Role::Numbered`) and at a line that opens a paragraph by its indent; `marker_led` is the module's marker test and `is_roman_number` its numeral test.
+- Gap: a line led by `(c)`, `(3)`, `d)` is `Role::Plain`, so it continued the paragraph above whenever that line was not short, was close and did not stand to the right of it: items of one indent that each fill the line, and an item after a wrapped line that ran to the margin.
+- Decision: extend `continues` by one test, `opens_item`, built on the token `marker_led` already reads (split out as `marker_token`); numbers in any marker form, a letter or numeral only in brackets or before `)`.
+- Duplication check: no second marker parser; the rule sits in the one function that says whether a line continues a paragraph.
+
+Root-Cause Review:
+- Symptom: after the row join, memo items (c) to (f) and notice items (3) and (5), each its own paragraph in the original, were folded into the paragraph before them; the previous build kept them apart.
+- Reproduction: ocr synthesis tests `a_line_led_by_an_item_marker_opens_a_paragraph` (four items that each fill the line come out as four paragraphs; a wrapped line that starts with a name, a year or a letter and full stop stays one).
+- Source: crates/ocr/src/synthesis.rs, `continues`, the `Numbered | Plain` against `Plain` arm: it asked whether the line above was short, whether the lines were close and whether the line sat to the right of it, and never whether the line itself opens an item.
+- Root cause: the synthesizer's paragraph grouping was wrong at an item start (it merged items), and the page's own block boundary was what had hidden it; the row join exposed it by trusting the grouping.
+- Evidence: the notice's lines 28 to 37 (items start at one left edge, each wrapped line hangs further right, an item's last line ending at 442 is not short), the memo's items at one left edge with one-line items ending at the margin; both fold under that arm.
+- Scope: any typed item marker on a flowing line, on scans and text pages alike: `(a)`, `(iv)`, `3)`, `3.`; a line starting with a name or an initial (`J.`, `Dr.`) or a bracketed year does not open an item. Not covered: a wrapped line that begins with a bracketed single letter or number (it opens an item here).
+- Fix strategy: correct the grouping at its source, so the join trusts a right grouping; the dotted-leader case is a different kind of evidence (no marker, no geometry) and stays with the block flag from the previous change.
+- Regression test: the ocr test above; the existing numbered-item and wrapped-line tests are the check that the earlier rules hold.
+- Blast radius: scanned pages as well as text pages: an item typed `(a)` after a full line is a new paragraph, as it is in the paper; the benchmark rerun on the five papers is the check. Not run here: no Rust build on this Mac.
