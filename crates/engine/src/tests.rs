@@ -16350,6 +16350,24 @@ fn a_paragraph_the_page_cut_into_text_objects_is_one_word_paragraph() {
     }
 }
 
+/// Two columns that stand on one baseline are one line of the reader's paragraph, but not one
+/// paragraph of the Word file: a block that starts a gutter away from the one before it on its line
+/// is its own paragraph, and the lines under it that stand under it follow it.
+#[test]
+fn blocks_a_gutter_apart_on_one_line_are_not_one_paragraph() {
+    let lines = vec![
+        ("alpha beta gamma delta".to_string(), 0, 12.0, 72.0, 150.0),
+        ("epsilon zeta".to_string(), 0, 12.0, 360.0, 150.0),
+        ("eta theta".to_string(), 0, 12.0, 360.0, 164.0),
+    ];
+    let mut s = Session::new();
+    let id = s.open("columns.pdf", None, Arc::new(fonts_pdf(&["Courier"], &lines)), None).unwrap();
+    let xml = docx_part(&s.get(id).unwrap().export_office(compare::OfficeFormat::Docx), "word/document.xml");
+    let texts: Vec<String> = docx_paragraphs(&xml).into_iter().map(|(_, text, _)| text).filter(|t| !t.trim().is_empty()).collect();
+    assert!(texts.iter().any(|t| t.contains("alpha") && !t.contains("epsilon")), "{texts:?}");
+    assert!(texts.iter().any(|t| t.contains("epsilon") && !t.contains("alpha")), "{texts:?}");
+}
+
 /// A paragraph whose style changes inside it (an italic phrase in the middle line of three) is one
 /// Word paragraph of several runs, each in its own style, however the producer cut its text
 /// objects and however the wrapped lines start against the ones above.

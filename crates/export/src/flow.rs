@@ -14,10 +14,7 @@
 //! text runs on from its bullet and the bullets stay out of table detection.
 
 use super::layout::{Block, Run};
-
-/// Bullets that mark a list item wherever they stand, including the Symbol and Wingdings bullets
-/// Word writes into its PDFs (U+F0B7, U+F0A7).
-const BULLETS: [char; 11] = ['•', '◦', '▪', '‣', '⁃', '●', '○', '■', '□', '\u{F0B7}', '\u{F0A7}'];
+use pdfcraft_ocr::{BULLETS, is_item_marker};
 
 /// Dashes and a middle dot: list markers at the start of a line, punctuation inside one.
 const DASHES: [char; 4] = ['-', '\u{2013}', '\u{2014}', '·'];
@@ -59,11 +56,16 @@ pub fn on_one_line(a: [f64; 4], b: [f64; 4]) -> bool {
 }
 
 /// Whether a block is a bullet drawn on its own: one bullet, dash or middle dot, no wider than one
-/// and a half times its size.
+/// and a half times its size; or a typed marker of a list item (`1.`, `a)`, `(b)`) of one token,
+/// no wider than three times its size, which is a bullet of the same kind (the item's text follows
+/// it at a tab stop).
 fn is_bullet(b: &Block) -> bool {
-    let mut chars = b.text.trim().chars();
-    let (Some(c), None) = (chars.next(), chars.next()) else { return false };
-    (BULLETS.contains(&c) || DASHES.contains(&c)) && b.rect[2] - b.rect[0] <= 1.5 * b.size
+    let text = b.text.trim();
+    let mut chars = text.chars();
+    if let (Some(c), None) = (chars.next(), chars.next()) {
+        return (BULLETS.contains(&c) || DASHES.contains(&c)) && b.rect[2] - b.rect[0] <= 1.5 * b.size;
+    }
+    is_item_marker(text) && b.rect[2] - b.rect[0] <= 3.0 * b.size
 }
 
 /// Whether no other block on `blocks[i]`'s line starts left of it. Each block looked at takes a

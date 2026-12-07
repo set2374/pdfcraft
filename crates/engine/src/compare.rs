@@ -586,19 +586,56 @@ struct Cut {
 /// The blocks of one paragraph as the runs of it. The page's producer cuts text objects where it
 /// likes (a list item's number is one, a style change is one, a line is two where a kerning mark
 /// ends one) and each cut is a block; the writer makes one paragraph of the blocks that share a
-/// paragraph ([`pdfcraft_export::Block::paragraph`]), in the order they were drawn. What it cannot
-/// see is how two runs meet, since a block's box is all its rows: a run that begins on a later
-/// line than the one before it is a wrapped word space (a hyphen at the break joins the word), and
-/// on the same line a gap wider than a word space is one the text left out.
+/// paragraph ([`pdfcraft_export::Block::paragraph`]), in the order they were drawn. Two things the
+/// reader's paragraph does not say are said here, where the rows of each block are known:
+/// - Its lines run across the page along a baseline, so a caption's two columns, or a title beside
+///   a party line, can be one line of one paragraph. A block that starts more than [`GUTTER`] sizes
+///   from where the paragraph's block on its line ends, or on a later line under none of the
+///   paragraph's blocks, is another column of it: it takes a paragraph of its own.
+/// - How two runs meet, since a block's box is all its rows: a run that begins on a later line than
+///   the one before it is a wrapped word space (a hyphen at the break joins the word), and on the
+///   same line a gap wider than a word space is one the text left out. A typed marker stands for
+///   the numbering Word generates, so it is set in the style of the text it leads.
 fn link_runs(mut cuts: Vec<Cut>) -> Vec<pdfcraft_export::Block> {
-    // Per paragraph: where its latest block is.
-    let mut latest: HashMap<usize, usize> = HashMap::new();
+    // Free paragraph numbers for the columns split off.
+    let mut spare = cuts.iter().filter_map(|cut| cut.block.paragraph).max().map_or(0, |highest| highest.saturating_add(1));
+    // Per paragraph of the reader: its columns, each its number, where its latest block is and the
+    // span its blocks cover across the page.
+    let mut columns: HashMap<usize, Vec<(usize, usize, [f64; 2])>> = HashMap::new();
     for at in 0..cuts.len() {
-        let Some(paragraph) = cuts.get(at).and_then(|cut| cut.block.paragraph) else { continue };
-        let Some(before) = latest.insert(paragraph, at) else { continue };
+        let Some((paragraph, first, size)) = cuts.get(at).and_then(|cut| Some((cut.block.paragraph?, cut.ends[0], cut.block.size))) else { continue };
+        let known = columns.entry(paragraph).or_default();
+        let meets = |last: [f64; 4], span: [f64; 2]| {
+            if pdfcraft_export::on_one_line(last, first) { first[0] - last[2] <= GUTTER * size } else { first[0] < span[1] && first[2] > span[0] }
+        };
+        let found = known.iter().position(|(_, latest, span)| cuts.get(*latest).is_some_and(|cut| meets(cut.ends[1], *span)));
+        let reach = cuts.get(at).map_or([0.0; 2], |cut| [cut.block.rect[0], cut.block.rect[2]]);
+        let Some(column) = found else {
+            let number = if known.is_empty() {
+                paragraph
+            } else {
+                spare = spare.saturating_add(1);
+                spare
+            };
+            known.push((number, at, reach));
+            if let Some(cut) = cuts.get_mut(at) {
+                cut.block.paragraph = Some(number);
+            }
+            continue;
+        };
+        let Some(&(number, before, _)) = known.get(column) else { continue };
+        if let Some(slot) = known.get_mut(column) {
+            slot.1 = at;
+            slot.2 = [slot.2[0].min(reach[0]), slot.2[1].max(reach[1])];
+        }
         let (earlier, later) = cuts.split_at_mut(at);
-        let (Some(a), Some(b)) = (earlier.get_mut(before), later.first()) else { continue };
+        let (Some(a), Some(b)) = (earlier.get_mut(before), later.first_mut()) else { continue };
+        b.block.paragraph = Some(number);
         if pdfcraft_export::on_one_line(a.ends[1], b.ends[0]) {
+            if pdfcraft_ocr::is_item_marker(&a.block.text) {
+                (a.block.size, a.block.bold, a.block.italic, a.block.color) = (b.block.size, b.block.bold, b.block.italic, b.block.color);
+                a.block.font = b.block.font.clone();
+            }
             if b.ends[0][0] - a.ends[1][2] > b.block.size * pdfcraft_export::WORD_GAP {
                 a.block.space_around[1] = true;
             }
@@ -610,6 +647,10 @@ fn link_runs(mut cuts: Vec<Cut>) -> Vec<pdfcraft_export::Block> {
     }
     cuts.into_iter().map(|cut| cut.block).collect()
 }
+
+/// How many sizes of the type apart two blocks of one line of the reader's paragraph may stand
+/// and still be one paragraph (a tab stop, not a gutter between columns).
+const GUTTER: f64 = 5.0;
 
 fn line_rect(line: &Line) -> Rect {
     line.words.iter().map(|w| Rect::new(w.rect[0], w.rect[1], w.rect[2], w.rect[3])).reduce(Rect::union).unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0))

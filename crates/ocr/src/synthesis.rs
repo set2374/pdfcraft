@@ -400,6 +400,10 @@ fn opens_paragraph(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
     !led_by_marker && line.left - prev.left >= PARAGRAPH_INDENT * line.height()
 }
 
+/// Bullets that mark a list item wherever they stand, including the Symbol and Wingdings bullets
+/// Word writes into its PDFs (U+F0B7, U+F0A7): a bullet never continues a sentence.
+pub const BULLETS: [char; 11] = ['•', '◦', '▪', '‣', '⁃', '●', '○', '■', '□', '\u{F0B7}', '\u{F0A7}'];
+
 /// The marker a line opens with, as its token without the brackets or the closing `.` or `)`.
 fn marker_token(text: &str) -> Option<&str> {
     let token = text.split_whitespace().next()?;
@@ -411,10 +415,23 @@ fn marker_led(text: &str) -> bool {
     marker_token(text).is_some_and(|t| (1..=4).contains(&t.chars().count()) && t.chars().all(char::is_alphanumeric))
 }
 
+/// Whether `text` is nothing but a typed list marker (`1.`, `12)`, `a.`, `(b)`, `(iv)`), which a
+/// list item's text follows at a tab stop.
+pub fn is_item_marker(text: &str) -> bool {
+    let text = text.trim();
+    let Some(token) = marker_token(text).filter(|_| !text.contains(char::is_whitespace)) else { return false };
+    let numeral = (1..=3).contains(&token.len()) && token.chars().all(|c| c.is_ascii_digit());
+    let letter = token.chars().count() == 1 && token.chars().all(char::is_alphabetic);
+    numeral || letter || (text.ends_with(')') && is_roman_number(token))
+}
+
 /// Whether `text`, the line after `prev`, opens a list item by a typed marker no sentence starts with: a number (`(3)`,
 /// `3)`, `3.`), or a letter or roman numeral in brackets or before a `)` (`(c)`, `d)`, `(iv)`), and `prev` ends an item (a `;`, `:` or full stop, or `and` or `or`). A
-/// letter before a full stop (`J.`) or a short word (`Dr.`) is the start of a name, not an item.
+/// upper case letter before a full stop (`J.`) or a short word (`Dr.`) is the start of a name, not an item.
 fn opens_item(prev: &str, text: &str) -> bool {
+    if text.trim_start().starts_with(BULLETS) {
+        return true;
+    }
     // An item opens because the one before it ended: a number in brackets after a word that
     // leaves the sentence open ("thirty (30) days") is the sentence going on.
     let prev = prev.trim_end();
@@ -423,7 +440,11 @@ fn opens_item(prev: &str, text: &str) -> bool {
     let Some(token) = marker_token(text) else { return false };
     let bracketed = text.split_whitespace().next().is_some_and(|t| t.ends_with(')'));
     let numeral = (1..=3).contains(&token.len()) && token.chars().all(|c| c.is_ascii_digit());
-    let letter = bracketed && ((token.chars().count() == 1 && token.chars().all(char::is_alphabetic)) || is_roman_number(token));
+    let one_letter = token.chars().count() == 1 && token.chars().all(char::is_alphabetic);
+    // A lower case letter before a full stop is an item (`b.`) once the item before it has ended;
+    // an upper case one is an initial.
+    let lower = one_letter && token.chars().all(char::is_lowercase);
+    let letter = (bracketed && (one_letter || is_roman_number(token))) || lower;
     ended && (numeral || letter)
 }
 
@@ -882,6 +903,12 @@ mod tests {
         assert_eq!(after("; and", "(3)"), 2);
         assert_eq!(after("or", "(b)"), 2);
         assert_eq!(after("filed:", "(1)"), 2);
+        // A lower case letter and a full stop open an item after one that ended, an initial does not,
+        // and a bullet opens one after anything.
+        assert_eq!(after("; and", "b."), 2);
+        assert_eq!(after("filed by;", "J."), 1);
+        assert_eq!(after("thirty", "\u{2022}"), 2);
+        assert_eq!(after("thirty", "\u{F0B7}"), 2);
     }
 
     /// A heading that wraps leaves its last word alone on a line: the word is part of the heading,
