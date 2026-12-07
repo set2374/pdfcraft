@@ -16199,3 +16199,100 @@ fn a_text_pages_emphasis_and_one_line_offsets_are_read_from_the_page() {
         assert!(matches!(find("BOLD CAPITALS").kind, ParagraphKind::SectionHeading { .. }), "offset {offset}");
     }
 }
+
+/// A one-page PDF (US Letter) of `(text, font, size, left, top)` lines, `top` counted down the
+/// page, each line its own text object in `fonts[font]` (a `/BaseFont` name): how a word processor
+/// writes a page, one object per run.
+fn fonts_pdf(fonts: &[&str], lines: &[(String, usize, f64, f64, f64)]) -> Vec<u8> {
+    let content: String = lines
+        .iter()
+        .map(|(text, font, size, left, top)| format!("BT /F{font} {size} Tf {left} {} Td ({text}) Tj ET\n", 792.0 - top - size))
+        .collect();
+    let resources: String = (0..fonts.len()).map(|i| format!("/F{i} {} 0 R ", 5 + i)).collect();
+    let mut objs = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << {resources}>> >> >>"),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+    ];
+    objs.extend(fonts.iter().map(|f| format!("<< /Type /Font /Subtype /Type1 /BaseFont /{f} >>")));
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+    for o in offsets {
+        pdf.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes());
+    pdf
+}
+
+/// `n` characters of invented words (not ending in a space), so a Courier line of them is
+/// `7.2 * n` points wide at 12 points.
+fn invented_words(n: usize, salt: usize) -> String {
+    let words = ["quix", "vorn", "tesh", "blam", "drell", "zuft"];
+    let mut text = String::new();
+    let mut i = salt;
+    while text.len() < n {
+        text.push_str(words[i % words.len()]);
+        text.push(' ');
+        i += 1;
+    }
+    text.truncate(n);
+    if text.ends_with(' ') {
+        text.pop();
+        text.push('x');
+    }
+    text
+}
+
+/// Three numbered paragraphs as a word processor prints them: the number is a text object of its own
+/// at 108 points, the text starts at a tab stop at 144 and wraps back to the margin at 72, double
+/// spaced, the first line stopping short of the margin the wrapped ones fill (so no row's right
+/// edge or middle lines up with the row below it), and each paragraph's last line short. Returns
+/// the page and each paragraph's four rows (the first without its number).
+fn numbered_papers() -> (Vec<u8>, Vec<[String; 4]>) {
+    let mut lines = Vec::new();
+    let mut paragraphs = Vec::new();
+    let mut top = 150.0;
+    for n in 1..=3 {
+        let rows = [invented_words(52, n), invented_words(65, n + 1), invented_words(65, n + 2), invented_words(20, n + 3)];
+        lines.push((format!("{n}."), 0, 12.0, 108.0, top));
+        lines.push((rows[0].clone(), 0, 12.0, 144.0, top));
+        for (i, row) in rows.iter().enumerate().skip(1) {
+            lines.push((row.clone(), 0, 12.0, 72.0, top + 28.0 * i as f64));
+        }
+        paragraphs.push(rows);
+        top += 28.0 * 4.0;
+    }
+    (fonts_pdf(&["Courier"], &lines), paragraphs)
+}
+
+/// A numbered paragraph whose number is a text object of its own (a tab before the text) comes out
+/// as one block holding the number and the text, not an empty numbered paragraph and a second,
+/// numbered one: the item's first line is the number and the text, whatever style the number is
+/// set in, and whatever the wrapped lines do.
+#[test]
+fn a_typed_number_and_its_text_are_one_block_of_the_paragraph() {
+    use pdfcraft_export::ParagraphKind;
+    let (pdf, paragraphs) = numbered_papers();
+    let mut s = Session::new();
+    let id = s.open("numbered.pdf", None, Arc::new(pdf), None).unwrap();
+    let page = s.get(id).unwrap().export_pages().remove(0);
+    let texts: Vec<&str> = page.blocks.iter().map(|b| b.text.as_str()).collect();
+    assert!(page.blocks.iter().all(|b| b.text.split_whitespace().count() > 1), "no block is a bare number: {texts:?}");
+    for n in 1..=3 {
+        let items: Vec<_> =
+            page.blocks.iter().filter(|b| matches!(b.kind, ParagraphKind::Numbered(_)) && b.text.starts_with(&format!("{n}. "))).collect();
+        assert_eq!(items.len(), 1, "item {n} is one numbered block: {texts:?}");
+        assert!(items[0].text.contains(&paragraphs[n - 1][0]), "item {n}: {texts:?}");
+    }
+    assert_eq!(page.blocks.iter().filter(|b| matches!(b.kind, ParagraphKind::Numbered(_))).count(), 3, "{texts:?}");
+    // The Word file has three numbered paragraphs.
+    let xml = docx_part(&s.get(id).unwrap().export_office(compare::OfficeFormat::Docx), "word/document.xml");
+    assert_eq!(xml.matches("<w:numPr>").count(), 3, "{xml}");
+}

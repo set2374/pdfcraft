@@ -401,7 +401,7 @@ fn opens_paragraph(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
 }
 
 /// Whether `text` opens with a list marker: `(b)`, `iv.`, `1)`, `A.`.
-fn marker_led(text: &str) -> bool {
+pub fn marker_led(text: &str) -> bool {
     let Some(token) = text.split_whitespace().next() else { return false };
     let inner = token.strip_prefix('(').and_then(|t| t.strip_suffix(')')).or_else(|| token.strip_suffix('.')).or_else(|| token.strip_suffix(')'));
     inner.is_some_and(|t| (1..=4).contains(&t.chars().count()) && t.chars().all(char::is_alphanumeric))

@@ -247,7 +247,7 @@ fn continued_from(blocks: &[Block]) -> Vec<Option<usize>> {
 
 /// A gap between two runs wider than this (as a fraction of the font size) is a word space the
 /// text left out. It is the gap the reading-block grouping uses for the same purpose.
-const WORD_GAP: f64 = 0.12;
+pub const WORD_GAP: f64 = 0.12;
 
 /// One run of a paragraph: a block, and the text it contributes (its own, plus the word space
 /// before the next run when the source had one there or the page shows a gap, but the text has

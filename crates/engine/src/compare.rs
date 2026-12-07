@@ -462,7 +462,7 @@ fn native_blocks(
     let pieces: Vec<Piece> = rows.into_iter().flatten().collect();
     let reading = (pieces.len() <= MAX_CLASSIFIED_ROWS).then(|| read_pieces(&pieces, info, visible_rect));
     let placed = |at: usize| reading.as_ref().and_then(|r| r.placed.get(at).copied().flatten().map(|(p, first)| (p, first, r)));
-    let mut out = Vec::with_capacity(text.len());
+    let mut out: Vec<Cut> = Vec::with_capacity(text.len());
     let mut at = 0usize;
     for (b, &count) in text.iter().zip(&counts) {
         let (bold, italic) = weight_and_slant(&b.base_font);
@@ -506,7 +506,8 @@ fn native_blocks(
                 (joined, rect, space)
             };
             let size = body.filter(|_| b.invisible).unwrap_or(b.size * unit);
-            let (kind, order, metrics) = match placed(at + from) {
+            let owner = placed(at + from);
+            let (kind, order, metrics) = match owner {
                 Some((order, first, r)) => match r.paragraphs.get(order) {
                     Some((paragraph, _, members)) => {
                         let item = matches!(paragraph.kind, ParagraphKind::Numbered(_) | ParagraphKind::PointHeading { .. });
@@ -542,23 +543,101 @@ fn native_blocks(
                 },
                 None => (ParagraphKind::Body, 0, Metrics::default()),
             };
-            out.push(pdfcraft_export::Block {
-                space_around,
-                text: text_of,
-                rect: visible_rect(rect),
-                size,
-                bold,
-                italic,
-                color: b.color,
-                rotation: b.rotation - f64::from(info.rotation),
-                kind,
-                order,
-                metrics,
+            let row = |piece: Option<&Piece>| piece.map_or_else(|| visible_rect(rect), |p| visible_rect(p.rect));
+            out.push(Cut {
+                block: pdfcraft_export::Block {
+                    space_around,
+                    text: text_of,
+                    rect: visible_rect(rect),
+                    size,
+                    bold,
+                    italic,
+                    color: b.color,
+                    rotation: b.rotation - f64::from(info.rotation),
+                    kind,
+                    order,
+                    metrics,
+                },
+                owner: owner.map(|(paragraph, first, _)| (paragraph, first)),
+                ends: [row(own.first()), row(own.last())],
             });
         }
         at += count;
     }
-    out
+    join_pieces(out)
+}
+
+/// A block of a text page as `native_blocks` cut it: the block, the paragraph of the synthesizer
+/// it belongs to (and whether it holds that paragraph's first line), and the boxes of its first
+/// and last rows.
+struct Cut {
+    block: pdfcraft_export::Block,
+    owner: Option<(usize, bool)>,
+    ends: [[f64; 4]; 2],
+}
+
+/// How the second piece of a paragraph is put to the first.
+#[derive(Clone, Copy)]
+enum Join {
+    /// The first piece is the item's typed marker, drawn as a text object of its own (a tab
+    /// before the text): the pair is one first line, in the style of the text.
+    Label,
+}
+
+/// Whether `next`, the second piece of its paragraph, goes with `head`, the first.
+fn joins(head: &Cut, next: &Cut) -> Option<Join> {
+    use pdfcraft_export::ParagraphKind;
+    let (h, n) = (&head.block, &next.block);
+    let flowing = matches!(
+        h.kind,
+        ParagraphKind::Body | ParagraphKind::Numbered(_) | ParagraphKind::PointHeading { .. } | ParagraphKind::SectionHeading { .. }
+    );
+    let first = |cut: &Cut| cut.owner.is_some_and(|(_, first)| first);
+    let label = h.text.split_whitespace().count() == 1 && pdfcraft_ocr::marker_led(&h.text);
+    (flowing && (h.rotation - n.rotation).abs() <= 0.01 && first(head) && first(next) && label).then_some(Join::Label)
+}
+
+/// Puts `next` to `head` as `how` says.
+fn absorb(head: &mut Cut, next: Cut, how: Join) {
+    let (h, n) = (&mut head.block, next.block);
+    match how {
+        Join::Label => {
+            h.text = format!("{} {}", h.text.trim(), n.text);
+            (h.size, h.bold, h.italic, h.color) = (n.size, n.bold, n.italic, n.color);
+        }
+    }
+    h.rect = [h.rect[0].min(n.rect[0]), h.rect[1].min(n.rect[1]), h.rect[2].max(n.rect[2]), h.rect[3].max(n.rect[3])];
+    h.space_around[1] = n.space_around[1];
+    head.ends[1] = next.ends[1];
+}
+
+/// A paragraph the page's own blocks cut into pieces, put back together. A block is a run of one
+/// style, and the page's producer cuts text objects where it likes: a list item's number is a
+/// text object of its own, and a line is two where a space or a kerning mark ends one. The
+/// synthesizer says which lines are one paragraph; a paragraph's second piece goes to its first
+/// where [`joins`] says so, while the paragraph is still one piece, so the pieces of a paragraph
+/// whose style changes mid-line (which a block cannot hold) are left as the page cut them.
+fn join_pieces(cuts: Vec<Cut>) -> Vec<pdfcraft_export::Block> {
+    let mut out: Vec<Cut> = Vec::with_capacity(cuts.len());
+    // Per paragraph: how many pieces it has in `out`, and where its latest is.
+    let mut seen: HashMap<usize, (usize, usize)> = HashMap::new();
+    for cut in cuts {
+        let Some((paragraph, _)) = cut.owner else {
+            out.push(cut);
+            continue;
+        };
+        let (count, at) = seen.get(&paragraph).copied().unwrap_or((0, 0));
+        if count == 1
+            && let Some(head) = out.get_mut(at)
+            && let Some(how) = joins(head, &cut)
+        {
+            absorb(head, cut, how);
+            continue;
+        }
+        seen.insert(paragraph, (count.saturating_add(1), out.len()));
+        out.push(cut);
+    }
+    out.into_iter().map(|cut| cut.block).collect()
 }
 
 fn line_rect(line: &Line) -> Rect {
