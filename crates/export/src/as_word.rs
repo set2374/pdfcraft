@@ -649,23 +649,59 @@ fn positioned_page<'a>(b: &mut Builder<'a>, page: &'a Page) {
         anchor.push_object(shape, &CharProps::default());
     }
     for (n, im) in page.images.iter().enumerate() {
-        float_picture(b, &mut anchor, page, n, im);
+        float_picture(b, &mut anchor, page, n, im, None);
     }
     b.body.push(Block::Para(anchor));
 }
 
+/// The block of `page` a picture over text sits on: the one it covers most. The picture is placed
+/// from that block's paragraph ([`float_picture`]), so it stays with the text it lies over.
+fn host_block(page: &Page, im: &Image) -> Option<usize> {
+    let covered = |b: &super::layout::Block| {
+        let w = im.rect[2].min(b.rect[2]) - im.rect[0].max(b.rect[0]);
+        let h = im.rect[3].min(b.rect[3]) - im.rect[1].max(b.rect[1]);
+        w * h
+    };
+    page.blocks
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| overlaps(im.rect, b.rect))
+        .max_by(|(_, a), (_, c)| covered(a).total_cmp(&covered(c)))
+        .map(|(i, _)| i)
+}
+
+/// The top (points, y up) of the flowing paragraph `item` when it is body text that holds block
+/// `host` of `page`: the paragraph a picture over that block is anchored to. A running header or
+/// footer line is a part of the section, not a paragraph of the body.
+fn hosted_top(item: &Item, page: &Page, host: usize) -> Option<f64> {
+    let Item::Para(runs, _, kind) = item else { return None };
+    let host = page.blocks.get(host)?;
+    if *kind == ParagraphKind::HeaderFooterBlock || !runs.iter().any(|r| std::ptr::eq(r.block, host)) {
+        return None;
+    }
+    runs.first().map(|r| r.block.rect[3])
+}
+
 /// The picture `im` (the `n`th of `page`) at its own place on the page, behind the text, as an
-/// object of the paragraph `anchor`.
-fn float_picture<'a>(b: &mut Builder<'a>, anchor: &mut Paragraph, page: &Page, n: usize, im: &'a Image) {
+/// object of the paragraph `anchor`. With `host_top`, the top of the paragraph the picture lies
+/// over (`anchor` is that paragraph), the picture is placed from the paragraph's top rather than
+/// the page's: the text around it flows in Word's own metrics and moves, and a picture fixed to the
+/// page would stay behind where the text it belongs to has gone.
+fn float_picture<'a>(b: &mut Builder<'a>, anchor: &mut Paragraph, page: &Page, n: usize, im: &'a Image, host_top: Option<f64>) {
     let Some(media) = b.add_media(im) else { return };
     let (w, h) = (layout_number(im.size[0]).max(1.0), layout_number(im.size[1]).max(1.0));
-    let (x, y) = (layout_number((im.rect[0] + im.rect[2] - w) / 2.0), layout_number(page.height - (im.rect[1] + im.rect[3] + h) / 2.0));
+    let x = layout_number((im.rect[0] + im.rect[2] - w) / 2.0);
+    let page_y = page.height - (im.rect[1] + im.rect[3] + h) / 2.0;
+    let (v_rel, y) = match host_top {
+        Some(top) => (Anchor::Paragraph, layout_number(page_y - (page.height - top))),
+        None => (Anchor::Page, layout_number(page_y)),
+    };
     let rotation = layout_number(-im.rotation).rem_euclid(360.0);
     let order = u32::try_from(n).unwrap_or(0).min(Z_TEXT - Z_PICTURE - 1);
     let float = Float {
         wrap: Wrap::BehindText,
         h_rel: Anchor::Page,
-        v_rel: Anchor::Page,
+        v_rel,
         x: x as f32,
         y: y as f32,
         rot: rotation as f32,
@@ -688,24 +724,56 @@ pub(crate) fn word_doc(pages: &[Page], meta: &Meta) -> Document {
         if positioned(page) {
             positioned_page(&mut b, page);
         } else {
-            // The pictures over the text are anchored first, on a line of no height of their own;
-            // the rest of the page flows. Excluding an OCR scan before reading order keeps its
-            // geometry from moving an isolated folio ahead of the body, as well as keeping the
-            // picture out of flow.
+            // The pictures over the text are anchored to the paragraph they lie over, so they
+            // keep their place against its text; one whose paragraph is not in the body (a table
+            // cell, a running footer) is anchored first, on a line of no height of its own, at its
+            // place on the page. The rest of the page flows. Excluding an OCR scan before reading
+            // order keeps its geometry from moving an isolated folio ahead of the body, as well as
+            // keeping the picture out of flow.
             let floating = floating_pictures(page);
-            if !floating.is_empty() {
-                let mut anchor = Paragraph::new();
-                anchor.props = exact_1pt();
-                for &n in &floating {
-                    if let Some(im) = page.images.get(n) {
-                        float_picture(&mut b, &mut anchor, page, n, im);
-                    }
+            let floats = |page: &Page, im: &Image| floating.iter().any(|&n| page.images.get(n).is_some_and(|f| std::ptr::eq(f, im)));
+            let items = items_filtered(std::slice::from_ref(page), |page, im| (!page.ocr || !covers_page(im.rect, page)) && !floats(page, im));
+            let hosts: Vec<Option<usize>> = floating
+                .iter()
+                // An OCR page's paragraphs are the recogniser's regions, not the page's own lines:
+                // its pictures keep their place on the page.
+                .map(|&n| {
+                    page.images
+                        .get(n)
+                        .and_then(|im| host_block(page, im))
+                        .filter(|&h| !page.ocr && items.iter().any(|it| hosted_top(it, page, h).is_some()))
+                })
+                .collect();
+            let mut anchor = Paragraph::new();
+            anchor.props = exact_1pt();
+            for (&n, _) in floating.iter().zip(&hosts).filter(|(_, host)| host.is_none()) {
+                if let Some(im) = page.images.get(n) {
+                    float_picture(&mut b, &mut anchor, page, n, im, None);
                 }
+            }
+            if hosts.iter().any(Option::is_none) {
                 b.body.push(Block::Para(anchor));
             }
-            let floats = |page: &Page, im: &Image| floating.iter().any(|&n| page.images.get(n).is_some_and(|f| std::ptr::eq(f, im)));
-            for it in items_filtered(std::slice::from_ref(page), |page, im| (!page.ocr || !covers_page(im.rect, page)) && !floats(page, im)) {
+            for it in items {
+                let mine: Vec<(usize, f64)> =
+                    hosts.iter().enumerate().filter_map(|(k, host)| host.and_then(|h| hosted_top(&it, page, h)).map(|top| (k, top))).collect();
+                let before = b.body.len();
                 b.flow(it, &sec);
+                if mine.is_empty() || b.body.len() != before + 1 {
+                    continue;
+                }
+                match b.body.pop() {
+                    Some(Block::Para(mut para)) => {
+                        for (k, top) in mine {
+                            if let Some((n, im)) = floating.get(k).and_then(|&n| page.images.get(n).map(|im| (n, im))) {
+                                float_picture(&mut b, &mut para, page, n, im, Some(top));
+                            }
+                        }
+                        b.body.push(Block::Para(para));
+                    }
+                    Some(other) => b.body.push(other),
+                    None => {}
+                }
             }
         }
         if i + 1 < pages.len() {

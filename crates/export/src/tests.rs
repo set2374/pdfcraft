@@ -2061,6 +2061,52 @@ fn ocr_sections_carry_a_page_field_in_a_real_footer() {
     assert!(footer.contains("PAGE"), "no PAGE field in the footer part: {footer}");
 }
 
+/// A page of three typed body lines whose middle one has a small picture over it, the whole page
+/// `shift` points lower than at 0.
+fn signed_page(shift: f64) -> Page {
+    let line = |text: &str, y: f64| Block { rect: [72.0, y - shift, 500.0, y - shift + 12.0], ..typed_block(ParagraphKind::Body, text, 0.0) };
+    let mut p = typed_page(vec![line("First typed line", 700.0), line("Second typed line", 650.0), line("Third typed line", 600.0)]);
+    p.images = vec![Image { rect: [100.0, 640.0 - shift, 200.0, 670.0 - shift], size: [100.0, 30.0], ..page().images[0].clone() }];
+    p
+}
+
+/// The picture of the first document paragraph that holds one, and that paragraph's text.
+fn pictured(doc: &craft_wordmodel::Document) -> Option<(String, craft_wordmodel::para::Float)> {
+    body_paragraphs(doc)
+        .into_iter()
+        .find_map(|p| p.objects.iter().find_map(|o| float_of(o).filter(|_| matches!(o, craft_wordmodel::InlineObject::Image { .. }))).map(|f| (p.plain_text(), f.clone())))
+}
+
+/// A picture over a flowing line of text is anchored to that line's paragraph and placed from its
+/// top, not from the page's: the text around it flows in Word's own metrics and moves, and the
+/// picture must move with it. Wherever the pair stands on the page, the offset is the same.
+#[test]
+fn a_picture_over_text_keeps_its_place_against_the_paragraph_it_lies_over() {
+    use craft_wordmodel::para::Anchor;
+    let at = |shift: f64| {
+        let doc = craft_docx::read(&docx(&[signed_page(shift)], "Signed")).unwrap();
+        pictured(&doc).expect("a picture is floated")
+    };
+    let (text, high) = at(0.0);
+    let (_, low) = at(100.0);
+    assert!(text.contains("Second typed line"), "the picture is in the paragraph it lies over, not in an anchor of its own: {text:?}");
+    assert_eq!((high.v_rel, low.v_rel), (Anchor::Paragraph, Anchor::Paragraph));
+    // The picture's frame top (670 - 0 up the page, 30 pt tall: 122 pt down) is 8 pt above its line's top (130 pt down).
+    assert!((high.y - -8.0).abs() < 0.01, "{}", high.y);
+    assert!((high.y - low.y).abs() < 0.01, "the same offset wherever the pair stands: {} and {}", high.y, low.y);
+}
+
+/// A picture whose text is not a flowing paragraph of the body keeps its place on the page, as one
+/// over a scan's recognised paragraphs (the recogniser's regions are not the page's own lines).
+#[test]
+fn a_picture_over_recognised_text_keeps_its_place_on_the_page() {
+    use craft_wordmodel::para::Anchor;
+    let doc = craft_docx::read(&docx(&[Page { ocr: true, ..signed_page(0.0) }], "Signed")).unwrap();
+    let (text, float) = pictured(&doc).expect("a picture is floated");
+    assert!(!text.contains("typed line"), "{text:?}");
+    assert_eq!(float.v_rel, Anchor::Page);
+}
+
 /// A caption a text PDF sets in two columns gives its lines as several blocks each (one per style
 /// run): the table's cells hold one paragraph per row of the page, its runs joined, not one per
 /// run.

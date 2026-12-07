@@ -210,3 +210,26 @@ Root-Cause Review:
 - Generalization: every page the classification can read, not the five papers; the test runs three caption gutters and a page with no structure.
 - Regression test: the engine test in tests.rs `a_text_pdfs_blocks_carry_the_structure_of_the_paragraphs_they_belong_to`, the export test `a_text_pages_caption_runs_make_one_paragraph_per_row`; the existing OCR tests are the check that OCR output is unchanged.
 - Blast radius: Word, HTML, RTF output of text PDFs: headings and lists become real styles and lists, running header and footer lines become a section's header and footer, the caption becomes a table. Not measured here: no Rust build on this Mac; the five-paper rerun on the hosted build is the check.
+
+## A picture over text is placed from that text: `crates/export/src/as_word.rs` (float_picture)
+
+Native-Code-First Review:
+- Need: a signature picture over typed lines keeps its place against those lines when Word flows the text at its own metrics.
+- Search: crates/export/src/as_word.rs (`float_picture`, `floating_pictures`, `word_doc`, `positioned_page`, `overlaps`), crates/export/src/layout.rs (`Item::Para`, `items_filtered`), craft-wordmodel `para/float.rs` at craft-libs rev 0a6e42b80 (`Float::v_rel`, `Anchor::Paragraph`, read upstream).
+- Native option: the model's own `Anchor::Paragraph` and an object pushed into the paragraph that holds the text; `float_picture`, `overlaps` and the item stream are reused.
+- Gap: `float_picture` always anchors to the page, from a paragraph of no height at the top of the page.
+- Decision: extend `float_picture` with the paragraph's top; `host_block` picks the block the picture covers most and `hosted_top` finds the body paragraph that holds it; a picture with none keeps the page anchor.
+- Duplication check: one placement function; the page anchor remains for the cases it was written for (positioned pages, OCR pages, pictures over a table, header or footer).
+
+Root-Cause Review:
+- Symptom: in a LibreOffice render of the Word copy the signature picture lands about one line off its signature block.
+- Reproduction: export tests.rs `a_picture_over_text_keeps_its_place_against_the_paragraph_it_lies_over` (the pair shifted down the page keeps one offset; before, the offset from the page changed with the shift).
+- Source: crates/export/src/as_word.rs, `float_picture` (and its caller in `word_doc`): `v_rel: Anchor::Page` with the picture's page position, in an anchor paragraph before the page's text.
+- Root cause: the picture's position was recorded against the page, but what it belongs to is the text it lies over, and that text flows in Word's own line heights and spacing and moves; the distance between picture and text is the difference between the producer's layout and Word's, which grows down the page.
+- Evidence: the anchor and offsets in `float_picture`; the test above, which fails on the page anchor and holds on the paragraph anchor.
+- Scope: any picture over flowing body text, whatever the text's metrics. A picture over a table cell, a running header or footer, or on an OCR page keeps its page anchor, as does a picture on a positioned page.
+- Fix: the picture is an object of the paragraph it lies over, placed from that paragraph's top (`Anchor::Paragraph`), so it moves with the text; the horizontal place stays the page's.
+- Fix strategy: fix where the position is made: `float_picture` takes the paragraph's top and the caller hands it the paragraph that holds the block the picture covers most.
+- Generalization: the offset is independent of where the pair stands on the page (the test shifts it by 100 points).
+- Regression test: the export test `a_picture_over_text_keeps_its_place_against_the_paragraph_it_lies_over` and `a_picture_over_recognised_text_keeps_its_place_on_the_page`.
+- Blast radius: Word output of flowing pages with a part-page picture over body text; not rendered here (no Rust build on this Mac); the LibreOffice render of the five-paper rerun is the check.
