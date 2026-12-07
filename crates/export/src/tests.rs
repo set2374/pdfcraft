@@ -2135,3 +2135,23 @@ fn a_text_pages_caption_runs_make_one_paragraph_per_row() {
         .collect();
     assert_eq!(lines, vec![vec!["JANE ROE,".to_string(), "Plaintiff".to_string()], vec!["INDEX NO. 1".to_string(), "SECOND TITLE".to_string()]]);
 }
+
+/// A picture is written once, wherever it lies: over a flowing line, over recognised text, over
+/// a table, several over one line, and none is lost to the paragraph that was to hold it.
+#[test]
+fn every_picture_of_a_page_is_written_exactly_once() {
+    let count = |p: Page| {
+        let pictures = p.images.len();
+        let doc = craft_docx::read(&docx(&[p], "Pictures")).unwrap();
+        let written = body_objects(&doc).iter().filter(|o| matches!(o, craft_wordmodel::InlineObject::Image { .. })).count();
+        (pictures, written)
+    };
+    let mut several = signed_page(0.0);
+    several.images.push(Image { rect: [300.0, 645.0, 400.0, 675.0], ..several.images[0].clone() });
+    let mut table = table_page();
+    table.images = vec![Image { rect: [72.0, table.blocks[0].rect[1], 200.0, table.blocks[0].rect[3]], ..page().images[0].clone() }];
+    for p in [signed_page(0.0), signed_page(100.0), Page { ocr: true, ..signed_page(0.0) }, several, table] {
+        let (pictures, written) = count(p);
+        assert_eq!(pictures, written);
+    }
+}

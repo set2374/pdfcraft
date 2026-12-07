@@ -744,6 +744,7 @@ pub(crate) fn word_doc(pages: &[Page], meta: &Meta) -> Document {
                         .filter(|&h| !page.ocr && items.iter().any(|it| hosted_top(it, page, h).is_some()))
                 })
                 .collect();
+            let page_start = b.body.len();
             let mut anchor = Paragraph::new();
             anchor.props = exact_1pt();
             for (&n, _) in floating.iter().zip(&hosts).filter(|(_, host)| host.is_none()) {
@@ -754,6 +755,7 @@ pub(crate) fn word_doc(pages: &[Page], meta: &Meta) -> Document {
             if hosts.iter().any(Option::is_none) {
                 b.body.push(Block::Para(anchor));
             }
+            let mut placed = vec![false; hosts.len()];
             for it in items {
                 let mine: Vec<(usize, f64)> =
                     hosts.iter().enumerate().filter_map(|(k, host)| host.and_then(|h| hosted_top(&it, page, h)).map(|top| (k, top))).collect();
@@ -767,6 +769,9 @@ pub(crate) fn word_doc(pages: &[Page], meta: &Meta) -> Document {
                         for (k, top) in mine {
                             if let Some((n, im)) = floating.get(k).and_then(|&n| page.images.get(n).map(|im| (n, im))) {
                                 float_picture(&mut b, &mut para, page, n, im, Some(top));
+                                if let Some(done) = placed.get_mut(k) {
+                                    *done = true;
+                                }
                             }
                         }
                         b.body.push(Block::Para(para));
@@ -774,6 +779,30 @@ pub(crate) fn word_doc(pages: &[Page], meta: &Meta) -> Document {
                     Some(other) => b.body.push(other),
                     None => {}
                 }
+            }
+            // A picture is written exactly once: one whose paragraph did not take it is anchored
+            // to the page, on the page's anchor line, as a picture with no paragraph is.
+            let lost: Vec<usize> =
+                hosts.iter().zip(&placed).enumerate().filter(|(_, (host, done))| host.is_some() && !**done).map(|(k, _)| k).collect();
+            if !lost.is_empty() {
+                let existing = if hosts.iter().any(Option::is_none) && page_start < b.body.len() { Some(b.body.remove(page_start)) } else { None };
+                let mut line = match existing {
+                    Some(Block::Para(p)) => p,
+                    other => {
+                        if let Some(other) = other {
+                            b.body.insert(page_start, other);
+                        }
+                        let mut p = Paragraph::new();
+                        p.props = exact_1pt();
+                        p
+                    }
+                };
+                for k in lost {
+                    if let Some((n, im)) = floating.get(k).and_then(|&n| page.images.get(n).map(|im| (n, im))) {
+                        float_picture(&mut b, &mut line, page, n, im, None);
+                    }
+                }
+                b.body.insert(page_start, Block::Para(line));
             }
         }
         if i + 1 < pages.len() {
