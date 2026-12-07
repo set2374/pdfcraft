@@ -2180,3 +2180,33 @@ fn a_numbered_paragraph_measured_at_the_margin_is_written_at_the_margin() {
     let para = &xml[xml[..at].rfind("<w:p>").or_else(|| xml[..at].rfind("<w:p ")).unwrap_or(0)..];
     assert!(para[..para.find("</w:pPr>").unwrap_or(para.len())].contains("<w:ind "), "{para}");
 }
+
+/// A scanned caption's lines are one block each, whatever their boxes: recognised fragments of a
+/// stamp in a caption's column stand in boxes that overlap the lines above and below, and are
+/// still lines of their own, never one glued word.
+#[test]
+fn scanned_caption_lines_with_overlapping_boxes_stay_separate_lines() {
+    let column = |text: &str, x: f64, top: f64, height: f64, order: usize| Block {
+        rect: [x, 792.0 - top - height, x + 60.0, 792.0 - top],
+        order,
+        ..typed_block(ParagraphKind::CaptionColumn, text, 0.0)
+    };
+    let page = Page {
+        ocr: true,
+        ..typed_page(vec![
+            column("PARTY ONE", 72.0, 113.0, 12.0, 0),
+            column("PARTY TWO", 72.0, 128.0, 12.0, 1),
+            column("AB", 338.0, 113.0, 30.0, 2),
+            column("CD", 338.0, 125.0, 14.0, 3),
+            column("EF", 338.0, 133.0, 20.0, 4),
+        ])
+    };
+    let tables = docx_tables(&docx(std::slice::from_ref(&page), "Caption"));
+    assert_eq!(tables.len(), 1);
+    let cells: Vec<Vec<String>> = tables[0].rows[0]
+        .cells
+        .iter()
+        .map(|cell| cell.blocks.iter().filter_map(|b| if let craft_wordmodel::Block::Para(p) = &**b { Some(p.plain_text()) } else { None }).collect())
+        .collect();
+    assert_eq!(cells[1], ["AB", "CD", "EF"], "{cells:?}");
+}

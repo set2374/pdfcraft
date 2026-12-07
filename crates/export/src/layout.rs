@@ -686,13 +686,16 @@ fn caption_table(blocks: &[Block]) -> Option<(Table, Vec<usize>)> {
 /// The lines of a caption cell, one per row of the page: a producer that gives a line as several
 /// blocks (a text PDF's runs, one per style) has them joined into the line, spaced as
 /// [`paragraphs`] spaces its runs, and a producer that gives one block a line is read as it was.
+/// The runs of one line are the blocks the producer gave one `order` (one paragraph, which a
+/// caption's line is); blocks of different orders are different lines however their boxes overlap
+/// (recognised fragments of a stamp stand in boxes taller than their spacing).
 fn caption_lines(side: &[(usize, &Block)]) -> String {
     let mut lines: Vec<(String, &Block)> = Vec::new();
     for (_, b) in side {
         let b: &Block = b;
         let text = b.text.trim();
         match lines.last_mut() {
-            Some((line, prev)) if super::flow::on_one_line(prev.rect, b.rect) => {
+            Some((line, prev)) if prev.order == b.order && super::flow::on_one_line(prev.rect, b.rect) => {
                 if prev.space_around[1] || b.space_around[0] || b.rect[0] - prev.rect[2] > b.size * WORD_GAP {
                     line.push(' ');
                 }
