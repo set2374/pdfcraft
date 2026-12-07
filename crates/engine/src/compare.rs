@@ -496,7 +496,8 @@ fn native_blocks(
                     }
                     joined.push_str(&piece.text);
                 }
-                let rect = own.iter().map(|p| p.rect).reduce(|a, c| [a[0].min(c[0]), a[1].min(c[1]), a[2].max(c[2]), a[3].max(c[3])]).unwrap_or(b.rect);
+                let rect =
+                    own.iter().map(|p| p.rect).reduce(|a, c| [a[0].min(c[0]), a[1].min(c[1]), a[2].max(c[2]), a[3].max(c[3])]).unwrap_or(b.rect);
                 let space = [own.first().is_some_and(|p| p.spaced[0]), own.last().is_some_and(|p| p.spaced[1])];
                 (joined, rect, space)
             };

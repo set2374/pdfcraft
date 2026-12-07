@@ -8458,7 +8458,9 @@ BT /F1 11 Tf 0 g 72 650 Td (Black body text that is long enough to be the body s
 fn lines_pdf(lines: &[(&str, f64, f64, f64, bool)]) -> Vec<u8> {
     let content: String = lines
         .iter()
-        .map(|(text, size, left, top, bold)| format!("BT /{} {size} Tf {left} {} Td ({text}) Tj ET\n", if *bold { "F2" } else { "F1" }, 792.0 - top - size))
+        .map(|(text, size, left, top, bold)| {
+            format!("BT /{} {size} Tf {left} {} Td ({text}) Tj ET\n", if *bold { "F2" } else { "F1" }, 792.0 - top - size)
+        })
         .collect();
     let objs = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
@@ -8532,7 +8534,8 @@ fn a_text_pdfs_blocks_carry_the_structure_of_the_paragraphs_they_belong_to() {
         assert_eq!(read, written, "gutter {gutter}");
     }
     // A page without a caption or a heading is body text throughout.
-    let plain: Vec<(&str, f64, f64, f64, bool)> = body.iter().enumerate().map(|(i, text)| (*text, 12.0, 72.0, 100.0 + 14.0 * i as f64, false)).collect();
+    let plain: Vec<(&str, f64, f64, f64, bool)> =
+        body.iter().enumerate().map(|(i, text)| (*text, 12.0, 72.0, 100.0 + 14.0 * i as f64, false)).collect();
     let mut s = Session::new();
     let id = s.open("plain.pdf", None, Arc::new(lines_pdf(&plain)), None).unwrap();
     let page = s.get(id).unwrap().export_pages().remove(0);

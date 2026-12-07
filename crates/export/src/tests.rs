@@ -2072,9 +2072,12 @@ fn signed_page(shift: f64) -> Page {
 
 /// The picture of the first document paragraph that holds one, and that paragraph's text.
 fn pictured(doc: &craft_wordmodel::Document) -> Option<(String, craft_wordmodel::para::Float)> {
-    body_paragraphs(doc)
-        .into_iter()
-        .find_map(|p| p.objects.iter().find_map(|o| float_of(o).filter(|_| matches!(o, craft_wordmodel::InlineObject::Image { .. }))).map(|f| (p.plain_text(), f.clone())))
+    body_paragraphs(doc).into_iter().find_map(|p| {
+        p.objects
+            .iter()
+            .find_map(|o| float_of(o).filter(|_| matches!(o, craft_wordmodel::InlineObject::Image { .. })))
+            .map(|f| (p.plain_text(), f.clone()))
+    })
 }
 
 /// A picture over a flowing line of text is anchored to that line's paragraph and placed from its

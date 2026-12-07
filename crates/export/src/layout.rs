@@ -659,7 +659,15 @@ fn caption_table(blocks: &[Block]) -> Option<(Table, Vec<usize>)> {
     let (left, right) = cells.split_at(split);
     let cell = |side: &[(usize, &Block)]| {
         let first = side.first().map(|(_, b)| *b)?;
-        Some(Cell { text: caption_lines(side), size: first.size, bold: first.bold, italic: first.italic, color: first.color, span: 1, paragraphs: true })
+        Some(Cell {
+            text: caption_lines(side),
+            size: first.size,
+            bold: first.bold,
+            italic: first.italic,
+            color: first.color,
+            span: 1,
+            paragraphs: true,
+        })
     };
     let (left_cell, right_cell) = (cell(left)?, cell(right)?);
     let leftmost = |side: &[(usize, &Block)]| side.iter().map(|(_, b)| b.rect[0]).fold(f64::MAX, f64::min);
