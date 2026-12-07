@@ -389,3 +389,16 @@ Root-Cause Review:
 - Fix strategy: correct the grouping at its source, so the join trusts a right grouping; the dotted-leader case is a different kind of evidence (no marker, no geometry) and stays with the block flag from the previous change.
 - Regression test: the ocr test above; the existing numbered-item and wrapped-line tests are the check that the earlier rules hold.
 - Blast radius: scanned pages as well as text pages: an item typed `(a)` after a full line is a new paragraph, as it is in the paper; the benchmark rerun on the five papers is the check. Not run here: no Rust build on this Mac.
+
+## An item marker opens a paragraph only after an item has ended: `crates/ocr/src/synthesis.rs` (opens_item)
+
+Root-Cause Review:
+- Symptom: review of the item-marker rule: a wrapped line that starts with a bracketed number inside a sentence ("thirty" at a line's end, "(30) days" at the next one's start) would be cut off as a new paragraph, on every text page and every scan.
+- Reproduction: ocr synthesis test `a_line_led_by_an_item_marker_opens_a_paragraph`, extended: a line ending "thirty" or "one" followed by "(30)" or "(1)" is one paragraph; a line ending "; and", "or" or ":" followed by "(3)", "(b)" or "(1)" is two.
+- Source: crates/ocr/src/synthesis.rs, `opens_item` and its call in `continues`: the rule looked at the new line's token alone.
+- Root cause: an item marker opens an item because the item before it ended; the rule took the marker as the whole evidence and left out the other half, the end of the line above, so a bracketed number after a word that leaves the sentence open was read as an item.
+- Evidence: the d94121b `text_lines` of the memo and the notice: each of the lines led by (b) to (g), and by (2) to (5), follows a line ending in a semicolon, a colon, or "and" (all with trailing spaces), so the end of the previous line is present in every item that mattered.
+- Scope: any line led by a typed marker; it now opens a paragraph only when the line above ends in `;`, `:` or a full stop, or its last word is "and" or "or". A comma does not end an item: in-line enumerations ("(1) x, (2) y") wrap at the marker.
+- Fix strategy: pass the line above into `opens_item` and require both halves.
+- Regression test: the extended test above.
+- Blast radius: only the lines the rule touched; an item after a line that ends otherwise (no punctuation) joins the paragraph above, as before the previous commit. Not run here: no Rust build on this Mac.

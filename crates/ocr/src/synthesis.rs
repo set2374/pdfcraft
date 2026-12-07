@@ -411,22 +411,27 @@ pub fn marker_led(text: &str) -> bool {
     marker_token(text).is_some_and(|t| (1..=4).contains(&t.chars().count()) && t.chars().all(char::is_alphanumeric))
 }
 
-/// Whether `text` opens a list item by a typed marker no sentence starts with: a number (`(3)`,
-/// `3)`, `3.`), or a letter or roman numeral in brackets or before a `)` (`(c)`, `d)`, `(iv)`). A
+/// Whether `text`, the line after `prev`, opens a list item by a typed marker no sentence starts with: a number (`(3)`,
+/// `3)`, `3.`), or a letter or roman numeral in brackets or before a `)` (`(c)`, `d)`, `(iv)`), and `prev` ends an item (a `;`, `:` or full stop, or `and` or `or`). A
 /// letter before a full stop (`J.`) or a short word (`Dr.`) is the start of a name, not an item.
-fn opens_item(text: &str) -> bool {
+fn opens_item(prev: &str, text: &str) -> bool {
+    // An item opens because the one before it ended: a number in brackets after a word that
+    // leaves the sentence open ("thirty (30) days") is the sentence going on.
+    let prev = prev.trim_end();
+    let ended = prev.ends_with([';', ':', '.'])
+        || prev.rsplit(char::is_whitespace).next().is_some_and(|w| w.eq_ignore_ascii_case("and") || w.eq_ignore_ascii_case("or"));
     let Some(token) = marker_token(text) else { return false };
     let bracketed = text.split_whitespace().next().is_some_and(|t| t.ends_with(')'));
     let numeral = (1..=3).contains(&token.len()) && token.chars().all(|c| c.is_ascii_digit());
     let letter = bracketed && ((token.chars().count() == 1 && token.chars().all(char::is_alphabetic)) || is_roman_number(token));
-    numeral || letter
+    ended && (numeral || letter)
 }
 
 /// Whether `line` continues the paragraph `prev` belongs to.
 fn continues(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
     match (role_of(prev, frame), role_of(line, frame)) {
         (Role::Numbered(_) | Role::Plain, Role::Plain) => {
-            !frame.short(prev) && close(prev, line, frame) && !opens_paragraph(prev, line, frame) && !opens_item(&line.text)
+            !frame.short(prev) && close(prev, line, frame) && !opens_paragraph(prev, line, frame) && !opens_item(&prev.text, &line.text)
         }
         (Role::Heading | Role::Label, Role::Heading | Role::Label) => {
             !is_list_item(&prev.text) && !is_list_item(&line.text) && font_agrees(prev.height(), line.height()) && close(prev, line, frame)
@@ -834,7 +839,7 @@ mod tests {
     /// with a name or a year in brackets is a wrapped line.
     #[test]
     fn a_line_led_by_an_item_marker_opens_a_paragraph() {
-        let item = |marker: &str, top: f32| words_at(&format!("{marker} {BODY_LINE}"), LEFT, top, BODY);
+        let item = |marker: &str, top: f32| words_at(&format!("{marker} {BODY_LINE};"), LEFT, top, BODY);
         let items = synthesize(&[region(RegionKind::Text, 0, vec![item("(a)", 200.0), item("(b)", 218.0), item("(iv)", 236.0), item("3)", 254.0)])]);
         assert_eq!(items.len(), 4, "{items:?}");
         let wrapped = |start: &str| {
@@ -848,6 +853,22 @@ mod tests {
         for start in ["Dr.", "J.", "(2021)", "(a name)", "a."] {
             assert_eq!(wrapped(start), 1, "{start}");
         }
+        // A bracketed number after a word that leaves the sentence open goes on with it; after the
+        // end of an item (`; and`) it opens the next.
+        let after = |end: &str, start: &str| {
+            let top = |line: &str, top: f32| words_at(line, LEFT, top, BODY);
+            synthesize(&[region(
+                RegionKind::Text,
+                0,
+                vec![top(&format!("{BODY_LINE} {end}"), 200.0), top(&format!("{start} days said so the item ran on and on and on"), 218.0)],
+            )])
+            .len()
+        };
+        assert_eq!(after("thirty", "(30)"), 1);
+        assert_eq!(after("one", "(1)"), 1);
+        assert_eq!(after("; and", "(3)"), 2);
+        assert_eq!(after("or", "(b)"), 2);
+        assert_eq!(after("filed:", "(1)"), 2);
     }
 
     /// A numbered item's wrapped lines are one item, not one item plus body text.
