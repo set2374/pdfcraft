@@ -235,6 +235,7 @@ mod tests {
             rotation: 0.0,
             lines: Vec::new(),
             rows: Vec::new(),
+            row_rects: Vec::new(),
             editor_text: text.into(),
             reflow_text: text.into(),
             spans: Vec::new(),

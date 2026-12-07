@@ -8453,6 +8453,92 @@ BT /F1 11 Tf 0 g 72 650 Td (Black body text that is long enough to be the body s
     assert!(blocks.iter().any(|b| b.text == "Annual Report" && b.color == [0.05, 0.23, 0.18]), "{blocks:?}");
 }
 
+/// A one-page PDF (US Letter, Helvetica and Helvetica-Bold) whose text is `(text, size, left, top, bold)`
+/// lines, `top` counted down the page, in the order given: how a word processor writes a page.
+fn lines_pdf(lines: &[(&str, f64, f64, f64, bool)]) -> Vec<u8> {
+    let content: String = lines
+        .iter()
+        .map(|(text, size, left, top, bold)| format!("BT /{} {size} Tf {left} {} Td ({text}) Tj ET\n", if *bold { "F2" } else { "F1" }, 792.0 - top - size))
+        .collect();
+    let objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>".into(),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>".into(),
+    ];
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+    for o in offsets {
+        pdf.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes());
+    pdf
+}
+
+/// A page with real visible text keeps its own text and formatting, and the structure the OCR
+/// reading gives a scan's paragraphs: a two-column caption's lines are the caption's columns, the
+/// large centred all-capitals line is a heading, the text under it is body text. Wherever the
+/// caption's gutter stands, and whether the text is one run or many, the same holds, and no word is
+/// lost or repeated by reading rows.
+#[test]
+fn a_text_pdfs_blocks_carry_the_structure_of_the_paragraphs_they_belong_to() {
+    use pdfcraft_export::ParagraphKind;
+    let body = [
+        "The moving papers set out the facts and the law in full, and the motion",
+        "should be granted as asked in the notice of motion, with the costs of the",
+        "motion and such other relief as the Court deems just and proper in these",
+    ];
+    for gutter in [300.0, 338.0, 380.0] {
+        let mut lines = vec![
+            ("SUPREME COURT OF THE STATE OF NEW YORK", 12.0, 72.0, 72.0, false),
+            ("COUNTY OF NEW YORK", 12.0, 72.0, 86.0, false),
+            ("JOHN DOE,", 12.0, 72.0, 113.0, false),
+            ("Plaintiff,", 12.0, 140.0, 128.0, false),
+            ("- against -", 12.0, 100.0, 156.0, false),
+            ("JANE ROE,", 12.0, 72.0, 170.0, false),
+            ("Index No. 123456", 12.0, gutter, 113.0, false),
+            ("MOTION TO DISMISS", 12.0, gutter, 153.0, false),
+            ("MEMORANDUM OF LAW", 18.0, 152.0, 250.0, true),
+        ];
+        lines.extend(body.iter().enumerate().map(|(i, text)| (*text, 12.0, 72.0, 314.0 + 14.0 * i as f64, false)));
+        let mut s = Session::new();
+        let id = s.open("papers.pdf", None, Arc::new(lines_pdf(&lines)), None).unwrap();
+        let page = s.get(id).unwrap().export_pages().remove(0);
+        let kind = |needle: &str| page.blocks.iter().find(|b| b.text.contains(needle)).map(|b| b.kind);
+        for column in ["JOHN DOE,", "Plaintiff,", "- against -", "JANE ROE,", "Index No. 123456", "MOTION TO DISMISS"] {
+            assert_eq!(kind(column), Some(ParagraphKind::CaptionColumn), "gutter {gutter}: {column}: {:?}", page.blocks);
+        }
+        assert_eq!(kind("SUPREME COURT"), Some(ParagraphKind::Caption), "gutter {gutter}");
+        assert!(matches!(kind("MEMORANDUM"), Some(ParagraphKind::SectionHeading { .. })), "gutter {gutter}: {:?}", page.blocks);
+        assert_eq!(kind("moving papers"), Some(ParagraphKind::Body), "gutter {gutter}");
+        // The blocks are the page's own: their sizes and weights, not the synthesizer's.
+        let heading = page.blocks.iter().find(|b| b.text.contains("MEMORANDUM")).unwrap();
+        assert!(heading.bold && (heading.size - 18.0).abs() < 0.01, "{heading:?}");
+        assert!(page.blocks.iter().filter(|b| b.text.contains("JOHN DOE")).all(|b| !b.bold && (b.size - 12.0).abs() < 0.01));
+        // Every word of the page is in exactly one block.
+        let words = |texts: Vec<&str>| texts.iter().flat_map(|t| t.split_whitespace()).map(str::to_string).collect::<Vec<_>>();
+        let mut written = words(lines.iter().map(|l| l.0).collect());
+        let mut read = words(page.blocks.iter().map(|b| b.text.as_str()).collect());
+        written.sort();
+        read.sort();
+        assert_eq!(read, written, "gutter {gutter}");
+    }
+    // A page without a caption or a heading is body text throughout.
+    let plain: Vec<(&str, f64, f64, f64, bool)> = body.iter().enumerate().map(|(i, text)| (*text, 12.0, 72.0, 100.0 + 14.0 * i as f64, false)).collect();
+    let mut s = Session::new();
+    let id = s.open("plain.pdf", None, Arc::new(lines_pdf(&plain)), None).unwrap();
+    let page = s.get(id).unwrap().export_pages().remove(0);
+    assert!(!page.blocks.is_empty() && page.blocks.iter().all(|b| b.kind == ParagraphKind::Body), "{:?}", page.blocks);
+}
+
 #[test]
 fn office_export_positions_follow_the_displayed_crop_rotation_and_units() {
     use pdfcraft_cos::{Document as CosDocument, ObjRef, Object, SaveOptions, write_full};

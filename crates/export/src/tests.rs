@@ -2060,3 +2060,32 @@ fn ocr_sections_carry_a_page_field_in_a_real_footer() {
     let footer = part(&bytes, "word/footer1.xml");
     assert!(footer.contains("PAGE"), "no PAGE field in the footer part: {footer}");
 }
+
+/// A caption a text PDF sets in two columns gives its lines as several blocks each (one per style
+/// run): the table's cells hold one paragraph per row of the page, its runs joined, not one per
+/// run.
+#[test]
+fn a_text_pages_caption_runs_make_one_paragraph_per_row() {
+    let run = |text: &str, x: f64, top: f64, gap_before: bool| Block {
+        rect: [x, 792.0 - top - 12.0, x + 60.0, 792.0 - top],
+        space_around: [gap_before, false],
+        ..typed_block(ParagraphKind::CaptionColumn, text, 0.0)
+    };
+    let page = typed_page(vec![
+        run("JANE", 72.0, 113.0, false),
+        run("ROE,", 140.0, 113.0, true),
+        run("Plaintiff", 72.0, 130.0, false),
+        run("INDEX", 338.0, 113.0, false),
+        run("NO. 1", 406.0, 113.0, true),
+        run("SUMMONS", 338.0, 130.0, false),
+    ]);
+    let bytes = docx(std::slice::from_ref(&page), "Caption");
+    let tables = docx_tables(&bytes);
+    assert_eq!(tables.len(), 1, "one table");
+    let lines: Vec<Vec<String>> = tables[0].rows[0]
+        .cells
+        .iter()
+        .map(|cell| cell.blocks.iter().filter_map(|b| if let craft_wordmodel::Block::Para(p) = &**b { Some(p.plain_text()) } else { None }).collect())
+        .collect();
+    assert_eq!(lines, vec![vec!["JANE ROE,".to_string(), "Plaintiff".to_string()], vec!["INDEX NO. 1".to_string(), "SUMMONS".to_string()]]);
+}

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use pdfcraft_cos::ObjRef;
-use pdfcraft_ocr::{Line, Rect, Region, RegionKind, Word, analyze_page, synthesize_with_rects};
+use pdfcraft_ocr::{Line, Rect, Region, RegionKind, Word, analyze_page, synthesize_with_lines};
 
 pub use pdfcraft_compare::{Change, Comparison, Kind, Side};
 // How far Office export reads into form XObjects; `OfficeExport::truncated_pages` lists the pages
@@ -224,40 +224,57 @@ pub(crate) fn weight_and_slant(base_font: &str) -> (bool, bool) {
     (f.contains("bold") || f.contains("black") || f.contains("heavy"), f.contains("italic") || f.contains("oblique"))
 }
 
-/// One OCR page's reading as exported paragraphs: the recognized words go through page layout
-/// and synthesis, and the **synthesized paragraphs themselves** are the page's blocks — the
-/// paragraph model, not the per-word text-layer boxes. Geometry is read in display coordinates
-/// (`visible_rect`), so cropped or rotated scans synthesize against the page as shown. Paragraph
-/// boxes come from their regions where the two line up; a paragraph whose regions merged keeps
-/// the first region's box rather than the page losing its synthesis.
-fn synthesized_page(
-    blocks: &[pdfcraft_edit::TextBlock],
-    info: &pdfcraft_render::PageInfo,
-    visible_rect: &dyn Fn([f64; 4]) -> [f64; 4],
-    unit: f64,
-) -> Vec<pdfcraft_export::Block> {
-    let usable = |b: &pdfcraft_edit::TextBlock| {
-        let r = b.rect;
-        !b.text.trim().is_empty() && r.iter().all(|v| v.is_finite()) && r[2] > r[0] && r[3] > r[1]
-    };
+/// What the synthesizer reads as one word: some text in a box (an OCR word's, or a row of a text
+/// PDF's).
+struct Piece {
+    text: String,
+    /// [x0, y0, x1, y1] in the page's user space.
+    rect: [f64; 4],
+    /// Whether the source had a space just before and just after `text`, which leaves them out.
+    spaced: [bool; 2],
+}
+
+/// Whether the synthesizer can read `piece`: it has text, in a box that is a box.
+fn usable(piece: &Piece) -> bool {
+    let r = piece.rect;
+    !piece.text.trim().is_empty() && r.iter().all(|v| v.is_finite()) && r[2] > r[0] && r[3] > r[1]
+}
+
+/// What the synthesizer made of one page's pieces: its paragraphs (each with its region's box and
+/// the boxes of the lines it was made from), and which paragraph each piece's line belongs to.
+struct Reading {
+    page_height: f64,
+    paragraphs: Vec<(pdfcraft_ocr::Paragraph, Rect, Vec<Rect>)>,
+    /// Per piece: the index of its paragraph, and whether the piece is on that paragraph's first
+    /// line. `None` for a piece the synthesizer left out.
+    placed: Vec<Option<(usize, bool)>>,
+}
+
+/// One page's pieces read as the OCR reading does: each is a word, classified by `analyze_page`,
+/// put into lines in the engine's own order, marked as a caption's columns where two stand side
+/// by side, and synthesized into paragraphs. Geometry is read in display coordinates
+/// (`visible_rect`), so cropped or rotated pages synthesize against the page as shown.
+fn read_pieces(pieces: &[Piece], info: &pdfcraft_render::PageInfo, visible_rect: &dyn Fn([f64; 4]) -> [f64; 4]) -> Reading {
     // The engine's own reading order is kept, not re-derived: layout re-sorts words by their
     // boxes, which interleaves justified lines and caption columns. analyze_page is used for
     // CLASSIFICATION only (which region kind each word belongs to).
     let page_height = f64::from(info.height);
-    let words: Vec<Word> = blocks
+    let usable_at: Vec<usize> = pieces.iter().enumerate().filter(|(_, p)| usable(p)).map(|(i, _)| i).collect();
+    let words: Vec<Word> = usable_at
         .iter()
-        .filter(|b| usable(b))
-        .map(|b| {
+        .filter_map(|i| pieces.get(*i))
+        .map(|p| {
             // The page layout and the synthesizer read a page from its top left, y down; the
             // visible rect is y up (the export's own convention), so it is turned over here and
-            // the paragraphs are turned back below. Left as it came, every line stood above the
+            // the paragraphs are turned back by the caller. Left as it came, every line stood above the
             // one before it and none was close to it, so each line was a paragraph.
-            let r = visible_rect(b.rect);
-            Word::new(b.text.clone(), [r[0] as f32, (page_height - r[3]) as f32, r[2] as f32, (page_height - r[1]) as f32], "text layer")
+            let r = visible_rect(p.rect);
+            Word::new(p.text.clone(), [r[0] as f32, (page_height - r[3]) as f32, r[2] as f32, (page_height - r[1]) as f32], "text layer")
         })
         .collect();
+    let mut reading = Reading { page_height, paragraphs: Vec::new(), placed: vec![None; pieces.len()] };
     if words.is_empty() {
-        return Vec::new();
+        return reading;
     }
     let classified = analyze_page(&words, (info.width, info.height), None);
     let mut kind = vec![RegionKind::Text; words.len()];
@@ -278,6 +295,7 @@ fn synthesized_page(
     // baseline leaves the current one (not when layout feels like re-ordering the page).
     let mut lines: Vec<Line> = Vec::new();
     let mut kinds: Vec<RegionKind> = Vec::new();
+    let mut line_of_word: Vec<usize> = Vec::with_capacity(words.len());
     for (i, word) in words.iter().enumerate() {
         let centre = |r: [f32; 4]| (r[1] + r[3]) / 2.0;
         let new_line = match lines.last() {
@@ -296,6 +314,7 @@ fn synthesized_page(
         } else if let Some(line) = lines.last_mut() {
             line.words.push(word.clone());
         }
+        line_of_word.push(lines.len().saturating_sub(1));
     }
     // A caption set in two columns is a table's two cells: the lines of both columns are marked
     // so the writer can make it one.
@@ -305,6 +324,7 @@ fn synthesized_page(
         }
     }
     // Consecutive lines of one kind form a region, in that same original order.
+    let line_rects: Vec<Rect> = lines.iter().map(line_rect).collect();
     let mut regions: Vec<Region> = Vec::new();
     for (line, kind) in lines.into_iter().zip(kinds) {
         let rect = line_rect(&line);
@@ -319,14 +339,57 @@ fn synthesized_page(
             }
         }
     }
-    let paragraphs = synthesize_with_rects(&regions);
-    let mut sizes: Vec<f64> = blocks.iter().filter(|b| usable(b)).map(|b| b.size * unit).collect();
+    reading.paragraphs = synthesize_with_lines(&regions);
+    // A line's box is the one the synthesizer measured it by (the same words, the same min and
+    // max), so it names the paragraph the line went into.
+    let key = |r: &Rect| [r.left.to_bits(), r.top.to_bits(), r.right.to_bits(), r.bottom.to_bits()];
+    let mut owner: HashMap<[u32; 4], usize> = HashMap::new();
+    for (p, (_, _, members)) in reading.paragraphs.iter().enumerate() {
+        for r in members {
+            owner.entry(key(r)).or_insert(p);
+        }
+    }
+    let line_owner: Vec<Option<usize>> = line_rects.iter().map(|r| owner.get(&key(r)).copied()).collect();
+    let mut first_line = vec![usize::MAX; reading.paragraphs.len()];
+    for (line, owner) in line_owner.iter().enumerate() {
+        if let Some(p) = *owner
+            && let Some(first) = first_line.get_mut(p)
+        {
+            *first = (*first).min(line);
+        }
+    }
+    for (w, bi) in usable_at.iter().enumerate() {
+        let Some(line) = line_of_word.get(w).copied() else { continue };
+        let Some(p) = line_owner.get(line).copied().flatten() else { continue };
+        if let Some(slot) = reading.placed.get_mut(*bi) {
+            *slot = Some((p, first_line.get(p) == Some(&line)));
+        }
+    }
+    reading
+}
+
+/// One OCR page's reading as exported paragraphs: the recognized words go through page layout
+/// and synthesis ([`read_pieces`]), and the **synthesized paragraphs themselves** are the page's
+/// blocks — the paragraph model, not the per-word text-layer boxes. Paragraph boxes come from
+/// their regions where the two line up; a paragraph whose regions merged keeps the first
+/// region's box rather than the page losing its synthesis.
+fn synthesized_page(
+    blocks: &[pdfcraft_edit::TextBlock],
+    info: &pdfcraft_render::PageInfo,
+    visible_rect: &dyn Fn([f64; 4]) -> [f64; 4],
+    unit: f64,
+) -> Vec<pdfcraft_export::Block> {
+    let pieces: Vec<Piece> = blocks.iter().map(|b| Piece { text: b.text.clone(), rect: b.rect, spaced: [false; 2] }).collect();
+    let reading = read_pieces(&pieces, info, visible_rect);
+    let page_height = reading.page_height;
+    let mut sizes: Vec<f64> = blocks.iter().zip(&pieces).filter(|(_, p)| usable(p)).map(|(b, _)| b.size * unit).collect();
     sizes.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let body = sizes.get(sizes.len() / 2).copied().unwrap_or(12.0).max(1.0);
-    paragraphs
+    reading
+        .paragraphs
         .iter()
         .enumerate()
-        .map(|(order, (paragraph, rect))| pdfcraft_export::Block {
+        .map(|(order, (paragraph, rect, _))| pdfcraft_export::Block {
             text: paragraph.text.clone(),
             rect: [f64::from(rect.left), page_height - f64::from(rect.bottom), f64::from(rect.right), page_height - f64::from(rect.top)],
             size: body,
@@ -345,6 +408,131 @@ fn synthesized_page(
             },
         })
         .collect()
+}
+
+/// Most rows of one visible-text page that are classified: the reading is quadratic in them, so a
+/// page past it (a hostile file's glyph-per-row page) keeps its blocks as body text.
+const MAX_CLASSIFIED_ROWS: usize = 4000;
+
+/// A text block's visual rows as (text, box): the block's own rows where it knows their boxes, and
+/// the block as one row where it does not.
+fn rows_of(b: &pdfcraft_edit::TextBlock) -> Vec<Piece> {
+    let texts: Vec<&str> = b.editor_text.split('\n').collect();
+    if b.row_rects.len() > 1 && texts.len() == b.row_rects.len() {
+        texts
+            .into_iter()
+            .zip(&b.row_rects)
+            .map(|(text, rect)| Piece {
+                text: text.trim().to_string(),
+                rect: *rect,
+                spaced: [text.starts_with(char::is_whitespace), text.ends_with(char::is_whitespace)],
+            })
+            .collect()
+    } else {
+        vec![Piece { text: b.text.clone(), rect: b.rect, spaced: [false; 2] }]
+    }
+}
+
+/// A visible-text page's own blocks, kept as they are (their text, exact sizes, weights, colours
+/// and spacing), each given what the synthesizer made of the paragraph it belongs to: its kind, its
+/// place in the synthesizer's order and its measured geometry, the same structure an OCR page's
+/// paragraphs carry.
+///
+/// A block is a run of one style, and may hold several rows, or several paragraphs, so the
+/// synthesizer reads its rows ([`rows_of`]) and a block that holds rows of different paragraphs is
+/// cut where one ends and the next begins; its pieces keep the block's style. A list item's or
+/// point heading's kind goes to the piece that holds the paragraph's first line (its wrapped lines
+/// are body text at its indent, not further items), and the first-line indent only there. A row
+/// the synthesizer left out is body text with no geometry. `body` is the size a page's invisible
+/// text takes (the median of its visible text).
+fn native_blocks(
+    text: Vec<pdfcraft_edit::TextBlock>,
+    info: &pdfcraft_render::PageInfo,
+    visible_rect: &dyn Fn([f64; 4]) -> [f64; 4],
+    unit: f64,
+    body: Option<f64>,
+) -> Vec<pdfcraft_export::Block> {
+    use pdfcraft_export::{Metrics, ParagraphKind};
+    let rows: Vec<Vec<Piece>> = text.iter().map(rows_of).collect();
+    let counts: Vec<usize> = rows.iter().map(Vec::len).collect();
+    let pieces: Vec<Piece> = rows.into_iter().flatten().collect();
+    let reading = (pieces.len() <= MAX_CLASSIFIED_ROWS).then(|| read_pieces(&pieces, info, visible_rect));
+    let placed = |at: usize| reading.as_ref().and_then(|r| r.placed.get(at).copied().flatten().map(|(p, first)| (p, first, r)));
+    let mut out = Vec::with_capacity(text.len());
+    let mut at = 0usize;
+    for (b, &count) in text.iter().zip(&counts) {
+        let (bold, italic) = weight_and_slant(&b.base_font);
+        // Cut the block's rows into groups, each of one paragraph's rows (a row that opens a
+        // paragraph opens a group).
+        let mut groups: Vec<(usize, usize)> = Vec::new();
+        for row in 0..count {
+            let here = placed(at + row);
+            let prev = row.checked_sub(1).and_then(|r| placed(at + r));
+            let opens = match (here, prev) {
+                (Some((p, first, _)), Some((q, _, _))) => first || p != q,
+                (None, None) => false,
+                _ => true,
+            };
+            match groups.last_mut() {
+                Some(group) if !opens => group.1 = row + 1,
+                _ => groups.push((row, row + 1)),
+            }
+        }
+        let whole = groups.len() <= 1;
+        for (from, to) in groups {
+            let own = pieces.get(at + from..at + to).unwrap_or_default();
+            let (text_of, rect, space_around) = if whole {
+                // `text` is trimmed; the editor text keeps the source's own spaces.
+                (b.text.clone(), b.rect, [b.editor_text.starts_with(char::is_whitespace), b.editor_text.ends_with(char::is_whitespace)])
+            } else {
+                let mut joined = String::new();
+                for piece in own {
+                    if !joined.is_empty() {
+                        if joined.ends_with('-') {
+                            joined.pop();
+                        } else {
+                            joined.push(' ');
+                        }
+                    }
+                    joined.push_str(&piece.text);
+                }
+                let rect = own.iter().map(|p| p.rect).reduce(|a, c| [a[0].min(c[0]), a[1].min(c[1]), a[2].max(c[2]), a[3].max(c[3])]).unwrap_or(b.rect);
+                let space = [own.first().is_some_and(|p| p.spaced[0]), own.last().is_some_and(|p| p.spaced[1])];
+                (joined, rect, space)
+            };
+            let (kind, order, metrics) = match placed(at + from) {
+                Some((order, first, r)) => match r.paragraphs.get(order) {
+                    Some((paragraph, _, _)) => {
+                        let item = matches!(paragraph.kind, ParagraphKind::Numbered(_) | ParagraphKind::PointHeading { .. });
+                        let metrics = Metrics {
+                            indent_left: paragraph.indent_left,
+                            indent_first: if first { paragraph.indent_first } else { 0.0 },
+                            centred: paragraph.centred,
+                            line_spacing: paragraph.line_spacing,
+                        };
+                        (if first || !item { paragraph.kind } else { ParagraphKind::Body }, order, metrics)
+                    }
+                    None => (ParagraphKind::Body, 0, Metrics::default()),
+                },
+                None => (ParagraphKind::Body, 0, Metrics::default()),
+            };
+            out.push(pdfcraft_export::Block {
+                space_around,
+                text: text_of,
+                rect: visible_rect(rect),
+                size: body.filter(|_| b.invisible).unwrap_or(b.size * unit),
+                bold,
+                italic,
+                color: b.color,
+                rotation: b.rotation - f64::from(info.rotation),
+                kind,
+                order,
+                metrics,
+            });
+        }
+        at += count;
+    }
+    out
 }
 
 fn line_rect(line: &Line) -> Rect {
@@ -440,28 +628,9 @@ impl crate::Document {
                         text.iter().filter(|b| !b.invisible && b.size.is_finite() && b.size > 0.0).map(|b| b.size * unit).collect();
                     visible.sort_by(|a, b| a.total_cmp(b));
                     let body = visible.get(visible.len() / 2).copied();
-                    text.into_iter()
-                        .map(|b| {
-                            let (bold, italic) = weight_and_slant(&b.base_font);
-                            // `text` is trimmed; the editor text keeps the source's own spaces.
-                            let space_around = [b.editor_text.starts_with(char::is_whitespace), b.editor_text.ends_with(char::is_whitespace)];
-                            pdfcraft_export::Block {
-                                space_around,
-                                text: b.text,
-                                rect: visible_rect(b.rect),
-                                size: body.filter(|_| b.invisible).unwrap_or(b.size * unit),
-                                bold,
-                                italic,
-                                color: b.color,
-                                rotation: b.rotation - f64::from(info.rotation),
-                                // A PDF's own visible text stays plain body text (text-PDF
-                                // synthesis is a later step of the intake plan).
-                                kind: pdfcraft_export::ParagraphKind::Body,
-                                order: 0,
-                                metrics: pdfcraft_export::Metrics::default(),
-                            }
-                        })
-                        .collect()
+                    // The page's own blocks keep their text and formatting; the synthesizer says
+                    // what each one belongs to.
+                    native_blocks(text, info, &visible_rect, unit, body)
                 };
                 let mut over_budget = false;
                 let images = placed

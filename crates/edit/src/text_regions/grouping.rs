@@ -370,6 +370,7 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
                 rotation: first.rotation(),
                 lines: Vec::new(),
                 rows: Vec::new(),
+                row_rects: Vec::new(),
                 invisible: true,
             });
         }
@@ -410,6 +411,7 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
         block.text.push_str(row_text.trim_matches(paragraph_separator));
         block.rect = union(block.rect, rect);
         block.rows.push(row.clone());
+        block.row_rects.push(rect);
     }
     for block in &mut blocks {
         block.reflow_text = reflow_text(block, lines);

@@ -133,6 +133,13 @@ pub fn synthesize(regions: &[Region]) -> Vec<Paragraph> {
 /// box is exact — an exporter need not guess geometry by zipping indices, which scrambles
 /// reading order as soon as two regions merge or split.
 pub fn synthesize_with_rects(regions: &[Region]) -> Vec<(Paragraph, crate::page_layout::Rect)> {
+    synthesize_with_lines(regions).into_iter().map(|(paragraph, rect, _)| (paragraph, rect)).collect()
+}
+
+/// [`synthesize_with_rects`], with the box of each line the paragraph was made from, in the
+/// paragraph's own order. A caller whose input is not whole lines of its own (the runs of a text
+/// PDF, several to a line) finds which paragraph a line belongs to by the line's box.
+pub fn synthesize_with_lines(regions: &[Region]) -> Vec<(Paragraph, crate::page_layout::Rect, Vec<crate::page_layout::Rect>)> {
     let mut ordered: Vec<&Region> = regions.iter().collect();
     ordered.sort_by_key(|region| region.order);
     let lines: Vec<Vec<Placed>> = ordered.iter().map(|region| placed_lines(&region.lines)).collect();
@@ -142,6 +149,7 @@ pub fn synthesize_with_rects(regions: &[Region]) -> Vec<(Paragraph, crate::page_
         rect: crate::page_layout::Rect::new(0.0, 0.0, 0.0, 0.0),
         out: Vec::new(),
         rects: Vec::new(),
+        members: Vec::new(),
         after_point_label: false,
         sections: Vec::new(),
     };
@@ -177,7 +185,7 @@ pub fn synthesize_with_rects(regions: &[Region]) -> Vec<(Paragraph, crate::page_
     let mut paragraphs = builder.out;
     assign_levels(&mut paragraphs, &builder.sections);
     letter_points(&mut paragraphs);
-    paragraphs.into_iter().zip(builder.rects).collect()
+    paragraphs.into_iter().zip(builder.rects).zip(builder.members).map(|((paragraph, rect), lines)| (paragraph, rect, lines)).collect()
 }
 
 /// One line of a page: its text and the box its words occupy.
@@ -528,6 +536,8 @@ struct Builder<'a> {
     frame: &'a Frame,
     rect: crate::page_layout::Rect,
     rects: Vec<crate::page_layout::Rect>,
+    /// The box of each line of each paragraph in `out`.
+    members: Vec<Vec<crate::page_layout::Rect>>,
     out: Vec<Paragraph>,
     /// The paragraph just built was a point label, so the next heading is that point's heading.
     after_point_label: bool,
@@ -604,6 +614,7 @@ impl Builder<'_> {
         let centred = heading && lines.first().is_some_and(|line| self.frame.centred(line));
         self.out.push(Paragraph { kind, text, number, bold, indent_left, indent_first, line_spacing, centred });
         self.rects.push(self.rect);
+        self.members.push(lines.iter().map(|line| crate::page_layout::Rect::new(line.left, line.top, line.right, line.bottom)).collect());
         self.after_point_label = kind == ParagraphKind::PointLabel;
     }
 }

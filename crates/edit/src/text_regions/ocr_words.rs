@@ -140,6 +140,7 @@ fn stretch(phrase: &TextBlock, lines: &[TextLine], indices: &[usize]) -> Result<
         rotation: first.rotation(),
         lines: indices.to_vec(),
         rows: vec![indices.to_vec()],
+        row_rects: vec![rect],
         invisible: true,
     })
 }

@@ -657,10 +657,9 @@ fn caption_table(blocks: &[Block]) -> Option<(Table, Vec<usize>)> {
         _ => false,
     })? + 1;
     let (left, right) = cells.split_at(split);
-    let text = |side: &[(usize, &Block)]| side.iter().map(|(_, b)| b.text.trim()).collect::<Vec<_>>().join("\n");
     let cell = |side: &[(usize, &Block)]| {
         let first = side.first().map(|(_, b)| *b)?;
-        Some(Cell { text: text(side), size: first.size, bold: false, italic: false, color: first.color, span: 1, paragraphs: true })
+        Some(Cell { text: caption_lines(side), size: first.size, bold: first.bold, italic: first.italic, color: first.color, span: 1, paragraphs: true })
     };
     let (left_cell, right_cell) = (cell(left)?, cell(right)?);
     let leftmost = |side: &[(usize, &Block)]| side.iter().map(|(_, b)| b.rect[0]).fold(f64::MAX, f64::min);
@@ -674,6 +673,28 @@ fn caption_table(blocks: &[Block]) -> Option<(Table, Vec<usize>)> {
     ];
     let table = Table { rect, cols: vec![left_x, right_x], rows: vec![vec![left_cell, right_cell]], ruled: None };
     Some((table, cells.iter().map(|(i, _)| *i).collect()))
+}
+
+/// The lines of a caption cell, one per row of the page: a producer that gives a line as several
+/// blocks (a text PDF's runs, one per style) has them joined into the line, spaced as
+/// [`paragraphs`] spaces its runs, and a producer that gives one block a line is read as it was.
+fn caption_lines(side: &[(usize, &Block)]) -> String {
+    let mut lines: Vec<(String, &Block)> = Vec::new();
+    for (_, b) in side {
+        let b: &Block = b;
+        let text = b.text.trim();
+        match lines.last_mut() {
+            Some((line, prev)) if super::flow::on_one_line(prev.rect, b.rect) => {
+                if prev.space_around[1] || b.space_around[0] || b.rect[0] - prev.rect[2] > b.size * WORD_GAP {
+                    line.push(' ');
+                }
+                line.push_str(text);
+                *prev = b;
+            }
+            _ => lines.push((text.to_string(), b)),
+        }
+    }
+    lines.into_iter().map(|(line, _)| line).collect::<Vec<_>>().join("\n")
 }
 
 /// The dominant text rotation on `page` (in degrees, counterclockwise), weighted by character

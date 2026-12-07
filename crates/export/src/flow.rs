@@ -54,7 +54,7 @@ fn step(budget: &mut usize) -> bool {
 
 /// Whether two boxes ([x0, y0, x1, y1]) share a line: they overlap vertically by more than half
 /// the shorter one, as `layout::continued_from` has it.
-fn on_one_line(a: [f64; 4], b: [f64; 4]) -> bool {
+pub(crate) fn on_one_line(a: [f64; 4], b: [f64; 4]) -> bool {
     a[3].min(b[3]) - a[1].max(b[1]) > 0.5 * (a[3] - a[1]).min(b[3] - b[1])
 }
 

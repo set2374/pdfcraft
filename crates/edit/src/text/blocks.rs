@@ -23,6 +23,9 @@ pub struct TextBlock {
     pub lines: Vec<usize>,
     /// Visual rows; each contains indexes into [`text_lines`], including mixed-style runs.
     pub rows: Vec<Vec<usize>>,
+    /// The box of each row of `rows` on the page, in the same order: the rows' own boxes, of which
+    /// `rect` is the union. Empty for a block that does not know its rows' boxes.
+    pub row_rects: Vec<[f64; 4]>,
     /// Text for the inline editor, with a newline only between visual rows.
     pub editor_text: String,
     /// What a width change reflows. A wrap rejoins with a space; a break that was typed, or a
