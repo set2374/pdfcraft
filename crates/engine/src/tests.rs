@@ -8494,7 +8494,7 @@ fn a_text_pdfs_blocks_carry_the_structure_of_the_paragraphs_they_belong_to() {
     let body = [
         "The moving papers set out the facts and the law in full, and the motion",
         "should be granted as asked in the notice of motion, with the costs of the",
-        "motion and such other relief as the Court deems just and proper in these",
+        "motion and such other relief as the Court holds fit and proper in these",
     ];
     for gutter in [300.0, 338.0, 380.0] {
         let mut lines = vec![

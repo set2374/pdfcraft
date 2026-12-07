@@ -2123,7 +2123,7 @@ fn a_text_pages_caption_runs_make_one_paragraph_per_row() {
         run("Plaintiff", 72.0, 130.0, false),
         run("INDEX", 338.0, 113.0, false),
         run("NO. 1", 406.0, 113.0, true),
-        run("SUMMONS", 338.0, 130.0, false),
+        run("SECOND TITLE", 338.0, 130.0, false),
     ]);
     let bytes = docx(std::slice::from_ref(&page), "Caption");
     let tables = docx_tables(&bytes);
@@ -2133,5 +2133,5 @@ fn a_text_pages_caption_runs_make_one_paragraph_per_row() {
         .iter()
         .map(|cell| cell.blocks.iter().filter_map(|b| if let craft_wordmodel::Block::Para(p) = &**b { Some(p.plain_text()) } else { None }).collect())
         .collect();
-    assert_eq!(lines, vec![vec!["JANE ROE,".to_string(), "Plaintiff".to_string()], vec!["INDEX NO. 1".to_string(), "SUMMONS".to_string()]]);
+    assert_eq!(lines, vec![vec!["JANE ROE,".to_string(), "Plaintiff".to_string()], vec!["INDEX NO. 1".to_string(), "SECOND TITLE".to_string()]]);
 }
