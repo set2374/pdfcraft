@@ -15,6 +15,7 @@ fn varied_page(n: usize) -> Page {
             kind: ParagraphKind::Body,
             order: 0,
             metrics: Metrics::default(),
+            font: String::new(),
         })
         .collect();
     Page { width: 612.0, height: 792.0, blocks, images: Vec::new(), ocr: false, background: None, rules: Vec::new() }
@@ -59,6 +60,7 @@ fn page() -> Page {
         kind: ParagraphKind::Body,
         order: 0,
         metrics: Metrics::default(),
+        font: String::new(),
     };
     Page {
         width: 612.0,
@@ -139,7 +141,16 @@ fn word_does_not_invent_borders_for_aligned_invoice_fields() {
 
 #[test]
 fn word_table_cell_widths_follow_the_columns_they_span() {
-    let cell = |text: &str, span| Cell { text: text.into(), size: 11.0, bold: false, italic: false, color: [0.0; 3], span, paragraphs: false };
+    let cell = |text: &str, span| Cell {
+        text: text.into(),
+        size: 11.0,
+        bold: false,
+        italic: false,
+        font: String::new(),
+        color: [0.0; 3],
+        span,
+        paragraphs: false,
+    };
     let table = Table {
         rect: [0.0, 0.0, 300.0, 100.0],
         cols: vec![0.0, 50.0, 150.0],
@@ -308,6 +319,7 @@ fn word_overlap_does_not_consume_invoice_body_space() {
         kind: ParagraphKind::Body,
         order: 0,
         metrics: Metrics::default(),
+        font: String::new(),
     });
     p.images = page().images;
     let d = docx(&[p], "Invoice");
@@ -469,6 +481,7 @@ fn word_opens_text_with_control_characters_and_long_pages() {
         kind: ParagraphKind::Body,
         order: 0,
         metrics: Metrics::default(),
+        font: String::new(),
     });
     let d = docx(&[p.clone()], "Receipt\u{1}");
     let xml = part(&d, "word/document.xml");
@@ -483,6 +496,24 @@ fn word_opens_text_with_control_characters_and_long_pages() {
     let narrow = Page { width: 100.0, height: 200.0, ..page() };
     let s = craft_docx::read(&docx(&[narrow], "Narrow")).unwrap().last_section;
     assert_eq!([s.margin_top, s.margin_right, s.margin_bottom, s.margin_left], [25.0, 12.5, 25.0, 12.5]);
+}
+
+/// A block's PDF font names the family of its Word runs (subset tag, style suffix and PostScript
+/// suffix dropped, camel case spaced); a block with no font of its own (recognised text) names none, so
+/// the body font stays.
+#[test]
+fn a_blocks_font_is_the_family_of_its_runs() {
+    let mut p = page();
+    p.blocks[0].font = "ABCDEF+TimesNewRomanPSMT".into();
+    p.blocks[1].font = "GHIJKL+Garamond-Italic".into();
+    let xml = part(&docx(&[p.clone()], "Fonts"), "word/document.xml");
+    assert!(xml.contains("w:ascii=\"Times New Roman\""), "{xml}");
+    assert!(xml.contains("w:ascii=\"Garamond\""), "{xml}");
+    assert_eq!(xml.matches("w:ascii=").count(), 2, "only the two blocks with a font name one: {xml}");
+    p.blocks[0].font.clear();
+    p.blocks[1].font.clear();
+    let xml = part(&docx(&[p], "Fonts"), "word/document.xml");
+    assert!(!xml.contains("w:ascii="), "{xml}");
 }
 
 #[test]
@@ -542,6 +573,7 @@ fn rtf_escapes_and_sizes() {
         kind: ParagraphKind::Body,
         order: 0,
         metrics: Metrics::default(),
+        font: String::new(),
     });
     let r = rtf(&[p]);
     assert!(r.starts_with("{\\rtf1") && r.trim_end().ends_with('}'));
@@ -640,6 +672,7 @@ fn table_page() -> Page {
         kind: ParagraphKind::Body,
         order: 0,
         metrics: Metrics::default(),
+        font: String::new(),
     };
     Page {
         width: 612.0,
@@ -667,6 +700,7 @@ fn table_page() -> Page {
                 kind: ParagraphKind::Body,
                 order: 0,
                 metrics: Metrics::default(),
+                font: String::new(),
             },
         ],
         images: Vec::new(),
@@ -745,6 +779,7 @@ fn a_staircase_of_blocks_is_not_a_huge_table() {
                 kind: ParagraphKind::Body,
                 order: 0,
                 metrics: Metrics::default(),
+                font: String::new(),
             }
         })
         .collect();
@@ -776,6 +811,7 @@ fn word_opens_tables_up_to_its_column_limit() {
                         kind: ParagraphKind::Body,
                         order: 0,
                         metrics: Metrics::default(),
+                        font: String::new(),
                     }
                 })
             })
@@ -804,6 +840,7 @@ fn block(t: &str, x0: f64, y0: f64, x1: f64, y1: f64) -> Block {
         kind: ParagraphKind::Body,
         order: 0,
         metrics: Metrics::default(),
+        font: String::new(),
     }
 }
 
@@ -929,6 +966,7 @@ fn two_column_body_text_is_not_mistaken_for_a_table() {
         kind: ParagraphKind::Body,
         order: 0,
         metrics: Metrics::default(),
+        font: String::new(),
     };
     let p = Page {
         width: 612.0,
@@ -1170,6 +1208,7 @@ fn typed_block(kind: ParagraphKind, text: &str, y: f64) -> Block {
         kind,
         order: 0,
         metrics: Metrics::default(),
+        font: String::new(),
     }
 }
 
@@ -1242,6 +1281,7 @@ fn caption_indents_and_line_spacing_survive_the_export() {
         kind: ParagraphKind::Caption,
         order: 0,
         metrics: Metrics { indent_left: 72.0, indent_first: -18.0, line_spacing: 1.5, centred: false },
+        font: String::new(),
     };
     let doc = craft_docx::read(&docx(&[typed_page(vec![caption])], "Caption")).unwrap();
     let para = body_paragraphs(&doc).first().copied().expect("the caption is one paragraph");
@@ -1320,6 +1360,7 @@ fn caption_rows_that_line_up_are_not_a_detected_grid() {
 fn a_centred_heading_is_centred_in_word() {
     let centred = Block {
         metrics: Metrics { centred: true, ..Metrics::default() },
+        font: String::new(),
         ..typed_block(ParagraphKind::SectionHeading { level: 2 }, "ARGUMENT", 700.0)
     };
     let margin = typed_block(ParagraphKind::SectionHeading { level: 3 }, "THE FACTS", 680.0);
@@ -1361,6 +1402,7 @@ fn markdown_escapes_markup_and_keeps_emphasis_and_tables() {
         kind: ParagraphKind::Body,
         order: 0,
         metrics: Metrics::default(),
+        font: String::new(),
     };
     let p = Page {
         width: 612.0,
@@ -1423,6 +1465,7 @@ fn two_column_and_turned_text_export_in_reading_order() {
         kind: ParagraphKind::Body,
         order: 0,
         metrics: Metrics::default(),
+        font: String::new(),
     };
     let columns = Page {
         width: 595.0,
@@ -1465,6 +1508,7 @@ fn two_column_and_turned_text_export_in_reading_order() {
         kind: ParagraphKind::Body,
         order: 0,
         metrics: Metrics::default(),
+        font: String::new(),
     };
     let rotated = Page {
         width: 792.0,
@@ -2004,6 +2048,7 @@ fn word_rotated_text_is_a_turned_line() {
         kind: ParagraphKind::Body,
         order: 0,
         metrics: Metrics::default(),
+        font: String::new(),
     });
     let doc = craft_docx::read(&docx(&[p], "Draft")).unwrap();
     let objects = body_objects(&doc);

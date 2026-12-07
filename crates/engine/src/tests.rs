@@ -16272,6 +16272,21 @@ fn numbered_papers() -> (Vec<u8>, Vec<[String; 4]>) {
     (fonts_pdf(&["Courier"], &lines), paragraphs)
 }
 
+/// A text page's runs are set in the families its PDF fonts name, whatever the subset tag or
+/// suffix: the Word file does not fall back to the body font for them.
+#[test]
+fn a_text_pages_fonts_reach_the_word_runs() {
+    let lines = vec![
+        ("Text set in the first font of the page".to_string(), 0, 12.0, 72.0, 150.0),
+        ("Text set in the second font of the page".to_string(), 1, 12.0, 72.0, 300.0),
+    ];
+    let mut s = Session::new();
+    let id = s.open("fonts.pdf", None, Arc::new(fonts_pdf(&["ABCDEF+TimesNewRomanPSMT", "Courier"], &lines)), None).unwrap();
+    let xml = docx_part(&s.get(id).unwrap().export_office(compare::OfficeFormat::Docx), "word/document.xml");
+    assert!(xml.contains("w:ascii=\"Times New Roman\""), "{xml}");
+    assert!(xml.contains("w:ascii=\"Courier\""), "{xml}");
+}
+
 /// A numbered paragraph whose number is a text object of its own (a tab before the text) comes out
 /// as one block holding the number and the text, not an empty numbered paragraph and a second,
 /// numbered one: the item's first line is the number and the text, whatever style the number is

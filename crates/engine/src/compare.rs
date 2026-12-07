@@ -395,6 +395,7 @@ fn synthesized_page(
             size: body,
             bold: paragraph.bold,
             italic: false,
+            font: String::new(),
             color: [0.0, 0.0, 0.0],
             rotation: 0.0,
             space_around: [false, false],
@@ -552,6 +553,7 @@ fn native_blocks(
                     size,
                     bold,
                     italic,
+                    font: if b.invisible { String::new() } else { b.base_font.clone() },
                     color: b.color,
                     rotation: b.rotation - f64::from(info.rotation),
                     kind,
@@ -602,7 +604,10 @@ fn joins(head: &Cut, next: &Cut) -> Option<Join> {
     if first(head) && first(next) {
         return (h.text.split_whitespace().count() == 1 && pdfcraft_ocr::marker_led(&h.text)).then_some(Join::Label);
     }
-    let alike = (h.size - n.size).abs() < 0.01 && h.bold == n.bold && h.italic == n.italic && h.color == n.color;
+    // The same style: a subset of the same font is the same font.
+    let family = |font: &str| pdfcraft_export::font_family(font).into_iter().next();
+    let alike =
+        (h.size - n.size).abs() < 0.01 && h.bold == n.bold && h.italic == n.italic && h.color == n.color && family(&h.font) == family(&n.font);
     (alike && !first(next) && (n.kind == ParagraphKind::Body || n.kind == h.kind)).then_some(Join::Row)
 }
 
@@ -613,6 +618,7 @@ fn absorb(head: &mut Cut, next: Cut, how: Join) {
         Join::Label => {
             h.text = format!("{} {}", h.text.trim(), n.text);
             (h.size, h.bold, h.italic, h.color) = (n.size, n.bold, n.italic, n.color);
+            h.font = n.font;
         }
         Join::Row => {
             // Pieces on one line are the runs of a line the producer split (a word space or a

@@ -37,6 +37,10 @@ pub struct Block {
     pub size: f64,
     pub bold: bool,
     pub italic: bool,
+    /// The PDF's `/BaseFont` of the text as drawn (`ABCDEF+TimesNewRomanPSMT`), which the Word writer
+    /// reads the family from ([`crate::font_family`]); empty where the text has no font of its own
+    /// (recognised text), and the document's body font is kept.
+    pub font: String,
     /// Text fill colour as sRGB components in 0..=1 (black when unknown).
     pub color: [f64; 3],
     /// Counterclockwise baseline angle in user space (degrees).
@@ -97,6 +101,8 @@ pub struct Cell {
     pub size: f64,
     pub bold: bool,
     pub italic: bool,
+    /// The `/BaseFont` of the cell's text ([`Block::font`]).
+    pub font: String,
     /// Text fill colour as sRGB components in 0..=1.
     pub color: [f64; 3],
     pub span: usize,
@@ -534,8 +540,16 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
                 let b = &blocks[bi];
                 let Some(slot) = edges.iter().position(|e| (*e - b.rect[0]).abs() <= COL_TOL) else { continue };
                 let span = edges[slot + 1..].iter().filter(|e| **e > b.rect[0] + COL_TOL && **e < b.rect[2] - COL_TOL).count() + 1;
-                let cell =
-                    Cell { text: b.text.trim().to_string(), size: b.size, bold: b.bold, italic: b.italic, color: b.color, span, paragraphs: false };
+                let cell = Cell {
+                    text: b.text.trim().to_string(),
+                    size: b.size,
+                    bold: b.bold,
+                    italic: b.italic,
+                    font: b.font.clone(),
+                    color: b.color,
+                    span,
+                    paragraphs: false,
+                };
                 match slots.get_mut(slot) {
                     Some(Some((c, sources))) => {
                         c.text.push(' ');
@@ -569,6 +583,7 @@ pub(crate) fn tables(blocks: &[Block], rules: &[[f64; 4]]) -> (Vec<Table>, Vec<b
                             size: 11.0,
                             bold: false,
                             italic: false,
+                            font: String::new(),
                             color: [0.0; 3],
                             span: 1,
                             paragraphs: false,
@@ -664,6 +679,7 @@ fn caption_table(blocks: &[Block]) -> Option<(Table, Vec<usize>)> {
             size: first.size,
             bold: first.bold,
             italic: first.italic,
+            font: first.font.clone(),
             color: first.color,
             span: 1,
             paragraphs: true,

@@ -315,3 +315,26 @@ Root-Cause Review:
 - Generalization: the class is any producer cut inside a paragraph that the page's geometry still reads as one; the test runs both indents, a typed number, and a plain paragraph, and counts blocks so a row left apart fails it.
 - Regression test: engine tests.rs `the_rows_of_one_paragraph_are_one_block_whatever_cut_them`; `a_typed_number_and_its_text_are_one_block_of_the_paragraph` and the text-page structure tests are the check that numbers, captions and headings are unchanged.
 - Blast radius: Word, HTML and RTF output of text PDFs: fewer, longer paragraphs where the synthesizer reads rows as one; a paragraph the synthesizer reads wrongly as one (two paragraphs with no gap or indent between) is joined as it reads them. Not run here: no Rust build on this Mac; the five-paper rerun is the check.
+
+## A text page's font family is carried to the Word runs: `crates/export/src/layout.rs` (Block, Cell), `crates/export/src/as_word.rs` (chr)
+
+Native-Code-First Review:
+- Need: the runs of a Word file made from a text PDF name the family the PDF drew them in (a serif face stays a serif face), where today every run takes the document's body font.
+- Search: crates/export/src/clip.rs:140 (`font_family`, which already turns a `/BaseFont` into a family name), crates/export/src/as_word.rs (`chr`, `styles`, the callers of `chr`), crates/export/src/as_docx.rs (`FONT`), crates/export/src/layout.rs (`Block`, `Cell`, `caption_table`, `tables`), crates/engine/src/compare.rs (`native_blocks`, `synthesized_page`), crates/edit/src/text_regions/grouping.rs (`TextBlock::base_font`), crates/export/Cargo.toml and crates/engine/Cargo.toml (craft-wordmodel `CharProps::font` at the pinned rev, no new dependency).
+- Native option: `font_family` is called as it is, and the word model's own `CharProps::font` (the field `styles` already sets for the body font) carries the family; the reading blocks already hold the PDF's `/BaseFont`.
+- Gap: neither `Block` nor `Cell` has a field for the font, so the name was dropped where the engine builds the export blocks, and `chr` had nothing to write.
+- Decision: extend: one `font` field on `Block` and on `Cell` (set from `TextBlock::base_font`, empty for recognised text) and one argument to `chr`; no second family parser.
+- Duplication check: the family comes from the one `font_family` the clipboard already uses; the writer gets no font table or font mapping of its own.
+
+Root-Cause Review:
+- Symptom: the Word files of five Word-made papers name no font on any run and only the document defaults say Arial, while the originals are in a serif face, so every paper opens in Arial.
+- Reproduction: export tests.rs `a_blocks_font_is_the_family_of_its_runs` (a block with a subset-tagged name writes the family; a block with none writes none) and engine tests.rs `a_text_pages_fonts_reach_the_word_runs` (a page with two fonts).
+- Source: crates/engine/src/compare.rs, `native_blocks`: the export block took size, weight, slant and colour from the reading block and not its `base_font`, because `pdfcraft_export::Block` had no field for it; `as_word::chr` then built every run without a font.
+- Root cause: the PDF's font name was known to the reader and was dropped at the one place the page's text is handed to the writers, where the block type had nowhere to hold it; the writers cannot recover what they are not given.
+- Evidence: the read papers' runs (no font on any run, Arial only in the defaults), the block type's fields, `chr`'s arguments, and the reading blocks' `/BaseFont` (a subset tag and a PostScript name for each paper's text).
+- Scope: every run of a text page, in body text, headings, lists, table cells and a caption's cells, in any family a PDF names; recognised (OCR) text has no font and keeps the body font as before.
+- Fix: `Block::font` and `Cell::font` hold the `/BaseFont`; `chr` writes the first family `font_family` gives for it as the run's font; a row of one paragraph joins another only when the family is the same (a subset of one font is the same font).
+- Fix strategy: carry the value from where it is read to where it is written, through the one struct that crosses the two crates, and derive the family with the helper that exists.
+- Generalization: any family name a PDF carries, subset-tagged or not, with or without a style or PostScript suffix, is written as `font_family` reads it; a block with none writes none.
+- Regression test: export tests.rs `a_blocks_font_is_the_family_of_its_runs` and engine tests.rs `a_text_pages_fonts_reach_the_word_runs`; every existing literal of `Block` and `Cell` carries an empty font, the existing tests are the check that the body font is kept for them.
+- Blast radius: the Word output of every text PDF: runs now name their family (the file's fonts follow the PDF's); HTML, RTF and PowerPoint writers are not changed. A family the reader's machine does not have is substituted by Word as for any file. Not run here: no Rust build on this Mac; the hosted build is the check.

@@ -8,6 +8,7 @@ mod pictures;
 
 use super::as_docx::{rgb8, room_for};
 use super::as_html::{allowed, language_tag};
+use super::clip::font_family;
 use super::layout::{Image, Item, Page, Run, Table, body_size, items, items_filtered, reading_order};
 use craft_wordmodel::numbering::ListKind;
 use craft_wordmodel::para::{Anchor, Float, ShapeKind, Wrap};
@@ -16,7 +17,7 @@ use craft_wordmodel::{Block, CharProps, Document, InlineObject, ParaProps, Parag
 use pdfcraft_ocr::ParagraphKind;
 
 /// A run's formatting: its size, bold, italic and colour (none for black, the default).
-fn chr(size: f64, bold: bool, italic: bool, color: [f64; 3]) -> CharProps {
+fn chr(size: f64, bold: bool, italic: bool, font: &str, color: [f64; 3]) -> CharProps {
     let [r, g, b] = rgb8(color);
     // Half points, as Word and RTF store sizes; one that is not finite gets the 12 pt default.
     let half_points = if size.is_finite() { (size * 2.0).round().clamp(2.0, 3276.0) } else { 24.0 };
@@ -24,6 +25,8 @@ fn chr(size: f64, bold: bool, italic: bool, color: [f64; 3]) -> CharProps {
         size: Some(half_points as f32 / 2.0),
         bold: bold.then_some(true),
         italic: italic.then_some(true),
+        // The family the PDF's font names; recognised text has none and keeps the body font.
+        font: font_family(font).into_iter().next(),
         color: (r | g | b != 0).then_some(TextColor::Rgb(Rgb(r, g, b))),
         ..CharProps::default()
     }
@@ -88,7 +91,7 @@ pub(crate) fn table(t: &Table) -> craft_wordmodel::Table {
                     .into_iter()
                     .map(|line| {
                         let mut p = Paragraph::new();
-                        push_text(&mut p, line, chr(c.size, c.bold, c.italic, c.color));
+                        push_text(&mut p, line, chr(c.size, c.bold, c.italic, &c.font, c.color));
                         craft_wordmodel::para_block(p)
                     })
                     .collect();
@@ -326,7 +329,7 @@ impl<'a> Builder<'a> {
                 (0, ParagraphKind::Numbered(_)) => without_typed_number(&r.text),
                 _ => r.text.as_str(),
             };
-            push_text(&mut p, text, chr(r.block.size, r.block.bold, r.block.italic, r.block.color));
+            push_text(&mut p, text, chr(r.block.size, r.block.bold, r.block.italic, &r.block.font, r.block.color));
         }
         self.body.push(Block::Para(p));
     }
@@ -336,7 +339,7 @@ impl<'a> Builder<'a> {
     fn header_footer(&mut self, runs: &[Run<'a>], sec: &SectionProps) {
         let mut p = Paragraph::new();
         for r in runs {
-            push_text(&mut p, &r.text, chr(r.block.size, r.block.bold, r.block.italic, r.block.color));
+            push_text(&mut p, &r.text, chr(r.block.size, r.block.bold, r.block.italic, &r.block.font, r.block.color));
         }
         // A running line above the middle of the page is its header, below it its footer.
         let header = runs.first().is_some_and(|r| (r.block.rect[1] + r.block.rect[3]) / 2.0 >= f64::from(sec.page_h) / 2.0);
@@ -623,7 +626,7 @@ fn positioned_page<'a>(b: &mut Builder<'a>, page: &'a Page) {
         let (x, y) = (layout_number(bl.rect[0] + (bw - w) / 2.0), layout_number(page.height - bl.rect[3] + (bh - h) / 2.0));
         let mut p = Paragraph::new();
         p.props = ParaProps { space_before: Some(0.0), space_after: Some(0.0), ..ParaProps::default() };
-        push_text(&mut p, &bl.text, chr(bl.size, bl.bold, bl.italic, bl.color));
+        push_text(&mut p, &bl.text, chr(bl.size, bl.bold, bl.italic, &bl.font, bl.color));
         let story = b.doc.add_part(PartKind::TextBox, vec![craft_wordmodel::para_block(p)]);
         if let Some(part) = b.doc.parts.get_mut(&story) {
             // No inset, and the box grows to fit its text.
