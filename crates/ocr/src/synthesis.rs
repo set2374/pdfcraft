@@ -407,7 +407,7 @@ fn marker_token(text: &str) -> Option<&str> {
 }
 
 /// Whether `text` opens with a list marker: `(b)`, `iv.`, `1)`, `A.`.
-pub fn marker_led(text: &str) -> bool {
+fn marker_led(text: &str) -> bool {
     marker_token(text).is_some_and(|t| (1..=4).contains(&t.chars().count()) && t.chars().all(char::is_alphanumeric))
 }
 
@@ -432,6 +432,11 @@ fn continues(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
     match (role_of(prev, frame), role_of(line, frame)) {
         (Role::Numbered(_) | Role::Plain, Role::Plain) => {
             !frame.short(prev) && close(prev, line, frame) && !opens_paragraph(prev, line, frame) && !opens_item(&prev.text, &line.text)
+        }
+        // A heading that wrapped leaves its last word alone on a line, which is no heading by
+        // itself (a heading is two words or more).
+        (Role::Heading | Role::Label, Role::Plain) => {
+            capitals_word(&line.text) && !is_list_item(&prev.text) && font_agrees(prev.height(), line.height()) && close(prev, line, frame)
         }
         (Role::Heading | Role::Label, Role::Heading | Role::Label) => {
             !is_list_item(&prev.text) && !is_list_item(&line.text) && font_agrees(prev.height(), line.height()) && close(prev, line, frame)
@@ -469,6 +474,14 @@ fn heading_shaped(text: &str) -> bool {
         }
     }
     letters > 0 && text.split_whitespace().count() >= 2
+}
+
+/// Whether `text` is one word of two letters or more, every letter upper case.
+fn capitals_word(text: &str) -> bool {
+    let text = text.trim();
+    !text.contains(char::is_whitespace)
+        && text.chars().filter(|c| c.is_alphabetic()).count() >= 2
+        && text.chars().all(|c| !c.is_alphabetic() || c.is_uppercase())
 }
 
 /// The number and the remaining text of a line opening with a typed decimal list marker
@@ -869,6 +882,17 @@ mod tests {
         assert_eq!(after("; and", "(3)"), 2);
         assert_eq!(after("or", "(b)"), 2);
         assert_eq!(after("filed:", "(1)"), 2);
+    }
+
+    /// A heading that wraps leaves its last word alone on a line: the word is part of the heading,
+    /// not a paragraph of its own.
+    #[test]
+    fn a_headings_last_word_on_its_own_line_is_part_of_it() {
+        let paragraphs =
+            synthesize(&[region(RegionKind::Text, 0, vec![words_at("DEMAND FOR TRIAL BY", LEFT, 200.0, BODY), words_at("JURY", LEFT, 218.0, BODY)])]);
+        assert_eq!(paragraphs.len(), 1, "{paragraphs:?}");
+        assert!(matches!(paragraphs[0].kind, ParagraphKind::SectionHeading { .. }), "{paragraphs:?}");
+        assert_eq!(paragraphs[0].text, "DEMAND FOR TRIAL BY JURY");
     }
 
     /// A numbered item's wrapped lines are one item, not one item plus body text.

@@ -402,3 +402,61 @@ Root-Cause Review:
 - Fix strategy: pass the line above into `opens_item` and require both halves.
 - Regression test: the extended test above.
 - Blast radius: only the lines the rule touched; an item after a line that ends otherwise (no punctuation) joins the paragraph above, as before the previous commit. Not run here: no Rust build on this Mac.
+
+## The blocks of one paragraph are the runs of one Word paragraph: `crates/export/src/layout.rs` (paragraphs, Block::paragraph), `crates/engine/src/compare.rs` (link_runs)
+
+Native-Code-First Review:
+- Need: a paragraph whose style changes inside it (an italic case name, a bold or underlined phrase) and whose lines wrap back to the margin comes out as one Word paragraph of several runs, each in its own style.
+- Search: crates/export/src/layout.rs (`paragraphs`, `continued_from`, `Run`, `flowing_paragraphs`), crates/export/src/flow.rs (`join_wrapped`, `wraps_into`), crates/export/src/as_word.rs (`paragraph`, which already writes a paragraph's runs each in the style of its block), crates/engine/src/compare.rs (`native_blocks`, the previous `join_pieces`), crates/export/Cargo.toml and crates/engine/Cargo.toml (no new dependency).
+- Native option: the writer already builds a paragraph from several runs and styles each (`Run`, `chr`); the reader already gives each block the synthesizer's paragraph for its kind and order; the export crate's `on_one_line` and `WORD_GAP` are the run spacing's own tests.
+- Gap: `continued_from` links blocks only where one starts where another ends on the same line, so a wrapped line that starts left of the end of the line above can never be linked, and a block holds one style, so `join_pieces` could join only a paragraph that was still one style.
+- Decision: extend, and delete: `Block::paragraph` carries the reader's paragraph, `paragraphs` makes the blocks that share one the runs of one paragraph in the order given (the geometric path is kept for blocks with none), `join_wrapped` leaves two paragraphs the reader kept apart, and the engine only tells each run how it meets the one before it (`link_runs`); `join_pieces` with its label and row joins and the `marker_led` export are removed.
+- Duplication check: one mechanism makes a paragraph out of its blocks; the typed number is now simply the first run of its paragraph, which `without_typed_number` already strips, so the label join is gone as well.
+
+Root-Cause Review:
+- Symptom: 45 read paragraphs across the five papers continue an original paragraph: every paragraph with an italic, bold or underlined phrase was cut into a Word paragraph per style run or per wrapped line.
+- Reproduction: engine tests.rs `a_paragraph_with_an_italic_phrase_is_one_word_paragraph_of_several_runs` (three lines, an italic phrase in the middle one) and export tests.rs `blocks_of_one_producer_paragraph_are_its_runs_in_the_order_given`.
+- Source: crates/export/src/layout.rs, `paragraphs` / `continued_from`: a paragraph's blocks are linked by their boxes alone.
+- Root cause: the reader decides what is one paragraph (from the page's pitch, margins and indents) and the writer decides again from block boxes; a block's box is the union of its rows, so a block that begins on a wrapped line stands left of the end of the block before it and no box rule can link them; the reader's answer was not handed to the writer.
+- Evidence: the five papers' splits (splitmap) are all of this kind in the body (italic case names, bold or underlined phrases) and the previous join could only join pieces of one style.
+- Scope: every text page: any paragraph of several styles, at any wrap, indent or number; scans are unchanged (their blocks carry no paragraph and are already one block a paragraph); blocks the grouping made a paragraph of by rule (leader entries) are given none and keep the geometry.
+- Fix: `Block::paragraph` is set from the synthesizer's paragraph for a text page's blocks; the writer links by it; the reader sets the space after a run that is followed by one on a later line (a hyphen at the break joins the word) or by one a word space away on the same line.
+- Fix strategy: pass the reader's answer to the writer where it already builds runs, rather than make a second guess from boxes or merge blocks the one-style Block cannot hold.
+- Regression test: the two tests above; `a_paragraph_the_page_cut_into_text_objects_is_one_word_paragraph` (numbered and plain, two indents) replaces the block-count tests of the previous joins.
+- Blast radius: Word, HTML and RTF output of text PDFs: fewer paragraphs, runs in their own styles; PowerPoint reads the same runs. A paragraph the synthesizer reads wrongly as one is written as one. Not run here: no Rust build on this Mac.
+
+## A caption cell's wrapped title is one paragraph: `crates/engine/src/compare.rs` (native_blocks)
+
+Root-Cause Review:
+- Symptom: the right caption cell of a text paper is 7 paragraphs for a wrapped title, 3 in the original.
+- Reproduction: the notice's caption; the engine caption tests are the check (no new fixture: the cut is the caption lines' own).
+- Source: crates/engine/src/compare.rs, `native_blocks`: a block holding several rows is cut where the synthesizer's paragraph changes, and the synthesizer makes every caption line a paragraph, so a title the grouping made one block was cut into a block per row.
+- Root cause: for a caption the synthesizer has no paragraph evidence (its caption rows are a paragraph each by construction, to put the columns in cells), and the grouping's block is the evidence that holds; the cut replaced it with a guess.
+- Scope: caption columns of text pages; a scan's caption is unchanged.
+- Fix strategy: a block whose first row is a caption column is not cut.
+- Regression test: the existing caption tests in engine tests.rs and `a_text_pages_caption_runs_make_one_paragraph_per_row`.
+- Blast radius: caption cells of text pages hold one paragraph per block.
+
+## A heading's last word on a line of its own: `crates/ocr/src/synthesis.rs` (continues)
+
+Native-Code-First Review:
+- Need: "DEMAND FOR TRIAL BY" and "JURY" are one heading.
+- Search: crates/ocr/src/synthesis.rs (`continues`, `heading_shaped`, `role_of`, `close`, `font_agrees`).
+- Native option: the heading arm of `continues` joins a wrapped heading's lines; a one-word line is `Role::Plain` since a heading is two words or more.
+- Gap: the arm needs both lines to be headings, so the last word of a wrapped heading was left out.
+- Decision: extend `continues` by one arm for a capitals word of two letters or more of the same height, close under a heading line.
+- Duplication check: the one place a heading's lines are joined.
+
+Root-Cause Review:
+- Symptom: a two-word-or-more heading that wrapped left its last word alone on a line, a paragraph of its own.
+- Root cause: `heading_shaped` demands two words so that a single capitalised word is no heading, and `continues` took that line test for the whole line's role.
+- Source: crates/ocr/src/synthesis.rs, `continues`.
+- Evidence: the complaint's trial-demand heading (two lines, the last a single word).
+- Scope: any heading whose last line is one capitals word, in the heading's size and a line below.
+- Fix strategy: let such a word continue the heading above.
+- Regression test: ocr `a_headings_last_word_on_its_own_line_is_part_of_it`.
+- Blast radius: scanned and text pages: a single capitals line under a heading line joins it.
+
+## Finding, no change: short bold lines typed as headings
+
+A bold one-line "VIA ECF", a signature block's firm name and a bold body line are typed as section headings because `heading_shaped` takes capitals and two words, and the engine's `unemphasised` test keeps what is bold; nothing asks whether body text follows. The rule that would (a heading is followed by body text, a numbered item or another heading, and not by short address lines) changes the synthesizer for scans as well, so it is left for the next round with the benchmark rerun as the check.

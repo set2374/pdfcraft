@@ -185,7 +185,7 @@ pub(crate) fn join_wrapped<'a>(mut paras: Vec<Vec<Run<'a>>>, level: impl Fn(&[Ru
     for para in paras {
         let lvl = level(&para);
         match out.last_mut() {
-            Some((prev, 0)) if lvl == 0 && wraps_into(prev, &para, [left, right]) => {
+            Some((prev, 0)) if lvl == 0 && !apart(prev, &para) && wraps_into(prev, &para, [left, right]) => {
                 // The line break was a word space, unless the line ends in a hyphen; the hyphen
                 // stays, as it may belong to the word ("well-known"). Chinese and Japanese text
                 // wraps between characters, with no space.
@@ -205,6 +205,15 @@ pub(crate) fn join_wrapped<'a>(mut paras: Vec<Vec<Run<'a>>>, level: impl Fn(&[Ru
         }
     }
     out.into_iter().map(|(para, _)| para).collect()
+}
+
+/// Whether the producer read `prev` and `next` as two paragraphs (their blocks carry different
+/// paragraphs): the geometry of a wrap does not join what the producer kept apart.
+fn apart(prev: &[Run], next: &[Run]) -> bool {
+    match (prev.last().and_then(|r| r.block.paragraph), next.first().and_then(|r| r.block.paragraph)) {
+        (Some(a), Some(b)) => a != b,
+        _ => false,
+    }
 }
 
 /// Whether the body text paragraph `prev` ends in a full line whose text runs on in `next`, the

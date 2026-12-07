@@ -396,6 +396,7 @@ fn synthesized_page(
             bold: paragraph.bold,
             italic: false,
             font: String::new(),
+            paragraph: None,
             color: [0.0, 0.0, 0.0],
             rotation: 0.0,
             space_around: [false, false],
@@ -483,6 +484,11 @@ fn native_blocks(
                 _ => groups.push((row, row + 1)),
             }
         }
+        // A caption's lines are cells of a table, each a paragraph of the grouping's own: a title
+        // that wraps in its cell is the one block the grouping made of it.
+        if placed(at).is_some_and(|(p, _, r)| r.paragraphs.get(p).is_some_and(|(para, _, _)| para.kind == ParagraphKind::CaptionColumn)) {
+            groups = vec![(0, count)];
+        }
         let whole = groups.len() <= 1;
         for (from, to) in groups {
             let own = pieces.get(at + from..at + to).unwrap_or_default();
@@ -554,123 +560,55 @@ fn native_blocks(
                     bold,
                     italic,
                     font: if b.invisible { String::new() } else { b.base_font.clone() },
+                    // A block the grouping made a paragraph of by rule is its own, whatever
+                    // the synthesizer made of the rows around it.
+                    paragraph: owner.filter(|_| !b.standalone).map(|(paragraph, _, _)| paragraph),
                     color: b.color,
                     rotation: b.rotation - f64::from(info.rotation),
                     kind,
                     order,
                     metrics,
                 },
-                owner: owner.map(|(paragraph, first, _)| (paragraph, first)),
                 ends: [row(own.first()), row(own.last())],
-                standalone: b.standalone,
             });
         }
         at += count;
     }
-    join_pieces(out)
+    link_runs(out)
 }
 
-/// A block of a text page as `native_blocks` cut it: the block, the paragraph of the synthesizer
-/// it belongs to (and whether it holds that paragraph's first line), and the boxes of its first
-/// and last rows.
+/// A block of a text page as `native_blocks` cut it, and the boxes of its first and last rows.
 struct Cut {
     block: pdfcraft_export::Block,
-    owner: Option<(usize, bool)>,
     ends: [[f64; 4]; 2],
-    /// The grouping made the block a paragraph of its own ([`pdfcraft_edit::TextBlock::standalone`]).
-    standalone: bool,
 }
 
-/// How the second piece of a paragraph is put to the first.
-#[derive(Clone, Copy)]
-enum Join {
-    /// The first piece is the item's typed marker, drawn as a text object of its own (a tab
-    /// before the text): the pair is one first line, in the style of the text.
-    Label,
-    /// The second piece is a later row of the paragraph in the first piece's style, which the
-    /// page's blocks left as a block of its own.
-    Row,
-}
-
-/// Whether `next`, the second piece of its paragraph, goes with `head`, the first.
-fn joins(head: &Cut, next: &Cut) -> Option<Join> {
-    use pdfcraft_export::ParagraphKind;
-    let (h, n) = (&head.block, &next.block);
-    let flowing = matches!(
-        h.kind,
-        ParagraphKind::Body | ParagraphKind::Numbered(_) | ParagraphKind::PointHeading { .. } | ParagraphKind::SectionHeading { .. }
-    );
-    if !flowing || head.standalone || next.standalone || (h.rotation - n.rotation).abs() > 0.01 {
-        return None;
-    }
-    let first = |cut: &Cut| cut.owner.is_some_and(|(_, first)| first);
-    if first(head) && first(next) {
-        return (h.text.split_whitespace().count() == 1 && pdfcraft_ocr::marker_led(&h.text)).then_some(Join::Label);
-    }
-    // The same style: a subset of the same font is the same font.
-    let family = |font: &str| pdfcraft_export::font_family(font).into_iter().next();
-    let alike =
-        (h.size - n.size).abs() < 0.01 && h.bold == n.bold && h.italic == n.italic && h.color == n.color && family(&h.font) == family(&n.font);
-    (alike && !first(next) && (n.kind == ParagraphKind::Body || n.kind == h.kind)).then_some(Join::Row)
-}
-
-/// Puts `next` to `head` as `how` says.
-fn absorb(head: &mut Cut, next: Cut, how: Join) {
-    let (h, n) = (&mut head.block, next.block);
-    match how {
-        Join::Label => {
-            h.text = format!("{} {}", h.text.trim(), n.text);
-            (h.size, h.bold, h.italic, h.color) = (n.size, n.bold, n.italic, n.color);
-            h.font = n.font;
-        }
-        Join::Row => {
-            // Pieces on one line are the runs of a line the producer split (a word space or a
-            // kerning mark ends a text object), spaced as the writer spaces its runs; a piece on
-            // a later line is the paragraph wrapped, a hyphen at the break joining the word.
-            if pdfcraft_export::on_one_line(head.ends[1], next.ends[0]) {
-                if h.space_around[1] || n.space_around[0] || next.ends[0][0] - head.ends[1][2] > n.size * pdfcraft_export::WORD_GAP {
-                    h.text.push(' ');
-                }
-            } else if h.text.ends_with('-') {
-                h.text.pop();
-            } else {
-                h.text.push(' ');
+/// The blocks of one paragraph as the runs of it. The page's producer cuts text objects where it
+/// likes (a list item's number is one, a style change is one, a line is two where a kerning mark
+/// ends one) and each cut is a block; the writer makes one paragraph of the blocks that share a
+/// paragraph ([`pdfcraft_export::Block::paragraph`]), in the order they were drawn. What it cannot
+/// see is how two runs meet, since a block's box is all its rows: a run that begins on a later
+/// line than the one before it is a wrapped word space (a hyphen at the break joins the word), and
+/// on the same line a gap wider than a word space is one the text left out.
+fn link_runs(mut cuts: Vec<Cut>) -> Vec<pdfcraft_export::Block> {
+    // Per paragraph: where its latest block is.
+    let mut latest: HashMap<usize, usize> = HashMap::new();
+    for at in 0..cuts.len() {
+        let Some(paragraph) = cuts.get(at).and_then(|cut| cut.block.paragraph) else { continue };
+        let Some(before) = latest.insert(paragraph, at) else { continue };
+        let (earlier, later) = cuts.split_at_mut(at);
+        let (Some(a), Some(b)) = (earlier.get_mut(before), later.first()) else { continue };
+        if pdfcraft_export::on_one_line(a.ends[1], b.ends[0]) {
+            if b.ends[0][0] - a.ends[1][2] > b.block.size * pdfcraft_export::WORD_GAP {
+                a.block.space_around[1] = true;
             }
-            h.text.push_str(&n.text);
+        } else if a.block.text.ends_with('-') {
+            a.block.text.pop();
+        } else {
+            a.block.space_around[1] = true;
         }
     }
-    h.rect = [h.rect[0].min(n.rect[0]), h.rect[1].min(n.rect[1]), h.rect[2].max(n.rect[2]), h.rect[3].max(n.rect[3])];
-    h.space_around[1] = n.space_around[1];
-    head.ends[1] = next.ends[1];
-}
-
-/// A paragraph the page's own blocks cut into pieces, put back together. A block is a run of one
-/// style, and the page's producer cuts text objects where it likes: a list item's number is a
-/// text object of its own, and a line is two where a space or a kerning mark ends one. The
-/// synthesizer says which lines are one paragraph; a paragraph's second piece goes to its first
-/// where [`joins`] says so, while the paragraph is still one piece, so the pieces of a paragraph
-/// whose style changes mid-line (which a block cannot hold) are left as the page cut them.
-fn join_pieces(cuts: Vec<Cut>) -> Vec<pdfcraft_export::Block> {
-    let mut out: Vec<Cut> = Vec::with_capacity(cuts.len());
-    // Per paragraph: how many pieces it has in `out`, and where its latest is.
-    let mut seen: HashMap<usize, (usize, usize)> = HashMap::new();
-    for cut in cuts {
-        let Some((paragraph, _)) = cut.owner else {
-            out.push(cut);
-            continue;
-        };
-        let (count, at) = seen.get(&paragraph).copied().unwrap_or((0, 0));
-        if count == 1
-            && let Some(head) = out.get_mut(at)
-            && let Some(how) = joins(head, &cut)
-        {
-            absorb(head, cut, how);
-            continue;
-        }
-        seen.insert(paragraph, (count.saturating_add(1), out.len()));
-        out.push(cut);
-    }
-    out.into_iter().map(|cut| cut.block).collect()
+    cuts.into_iter().map(|cut| cut.block).collect()
 }
 
 fn line_rect(line: &Line) -> Rect {

@@ -41,6 +41,11 @@ pub struct Block {
     /// reads the family from ([`crate::font_family`]); empty where the text has no font of its own
     /// (recognised text), and the document's body font is kept.
     pub font: String,
+    /// The paragraph the producer read this block as part of, where it reads paragraphs (a text
+    /// page's reader does): the blocks that share one are the runs of one paragraph, in the
+    /// order they are given, however their boxes lie (a wrapped line starts left of where the
+    /// line above ends). `None` leaves the paragraph to the blocks' geometry.
+    pub paragraph: Option<usize>,
     /// Text fill colour as sRGB components in 0..=1 (black when unknown).
     pub color: [f64; 3],
     /// Counterclockwise baseline angle in user space (degrees).
@@ -266,8 +271,9 @@ pub(crate) struct Run<'a> {
 /// A page's paragraphs, each a list of runs from left to right along its line. A block that
 /// continues another on the same line ([`continued_from`]: an italic case name, a link, a
 /// superscript) is a run in its own style inside that block's paragraph, not a paragraph of its
-/// own (#4158). Blocks marked in `skip` (table cells, a slide title) are left out and join
-/// nothing. Paragraphs come in the order of their first runs in `blocks`.
+/// own (#4158). Blocks that carry a paragraph of their producer's ([`Block::paragraph`]) are its
+/// runs, in the order given, and are linked by that and not by their boxes. Blocks marked in `skip`
+/// (table cells, a slide title) are left out and join nothing. Paragraphs come in the order of their first runs in `blocks`.
 pub(crate) fn paragraphs<'a>(blocks: &'a [Block], skip: &[bool]) -> Vec<Vec<Run<'a>>> {
     let skipped = |i: usize| skip.get(i).copied().unwrap_or(false);
     let from = continued_from(blocks);
@@ -279,8 +285,24 @@ pub(crate) fn paragraphs<'a>(blocks: &'a [Block], skip: &[bool]) -> Vec<Vec<Run<
     // Each block's paragraph, named by its first block, and each paragraph's blocks in order.
     let mut head: Vec<usize> = (0..blocks.len()).collect();
     let mut members: Vec<Vec<usize>> = vec![Vec::new(); blocks.len()];
+    // The blocks a producer gave one paragraph are its runs, in the order given.
+    let mut first_of: HashMap<usize, usize> = HashMap::new();
+    for (bi, b) in blocks.iter().enumerate().filter(|(i, _)| !skipped(*i)) {
+        if let Some(paragraph) = b.paragraph {
+            let h = *first_of.entry(paragraph).or_insert(bi);
+            if let Some(slot) = head.get_mut(bi) {
+                *slot = h;
+            }
+            if let Some(m) = members.get_mut(h) {
+                m.push(bi);
+            }
+        }
+    }
     for &(x0, bi) in &order {
         let Some(b) = blocks.get(bi) else { continue };
+        if b.paragraph.is_some() {
+            continue;
+        }
         let joined = from
             .get(bi)
             .copied()

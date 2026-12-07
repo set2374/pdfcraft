@@ -39,6 +39,7 @@ fn sample_page() -> Page {
                 order: 0,
                 metrics: Metrics::default(),
                 font: String::new(),
+                paragraph: None,
             },
             Block {
                 text: "Revenue grew 25% year over year across all regions.".into(),
@@ -53,6 +54,7 @@ fn sample_page() -> Page {
                 order: 0,
                 metrics: Metrics::default(),
                 font: String::new(),
+                paragraph: None,
             },
             Block {
                 text: "Operational expenses remained flat.".into(),
@@ -67,6 +69,7 @@ fn sample_page() -> Page {
                 order: 0,
                 metrics: Metrics::default(),
                 font: String::new(),
+                paragraph: None,
             },
         ],
         images: vec![Image {
@@ -200,6 +203,7 @@ fn pptx_package_parts_are_complete_and_consistent() {
         order: 0,
         metrics: Metrics::default(),
         font: String::new(),
+        paragraph: None,
     };
     let table_page = Page {
         width: 612.0,
@@ -308,6 +312,7 @@ fn hostile_sizes_do_not_overflow_the_slide_position() {
         order: 0,
         metrics: Metrics::default(),
         font: String::new(),
+        paragraph: None,
     };
     let mut blocks = vec![huge("Title", f64::MAX, 500.0)];
     for k in 0..40 {
@@ -383,6 +388,7 @@ fn pptx_table_cell_with_largest_font_stays_in_table_and_not_in_title() {
         order: 0,
         metrics: Metrics::default(),
         font: String::new(),
+        paragraph: None,
     };
     let p = Page {
         width: 720.0,
@@ -402,6 +408,7 @@ fn pptx_table_cell_with_largest_font_stays_in_table_and_not_in_title() {
                 order: 0,
                 metrics: Metrics::default(),
                 font: String::new(),
+                paragraph: None,
             },
             // Table where one cell has a very large number (e.g. 36 pt callout in the table)
             cell("Metric", 72.0, 400.0, 100.0, 12.0),

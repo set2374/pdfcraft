@@ -16287,54 +16287,51 @@ fn a_text_pages_fonts_reach_the_word_runs() {
     assert!(xml.contains("w:ascii=\"Courier\""), "{xml}");
 }
 
-/// A numbered paragraph whose number is a text object of its own (a tab before the text) comes out
-/// as one block holding the number and the text, not an empty numbered paragraph and a second,
-/// numbered one: the item's first line is the number and the text, whatever style the number is
-/// set in, and whatever the wrapped lines do.
-#[test]
-fn a_typed_number_and_its_text_are_one_block_of_the_paragraph() {
-    use pdfcraft_export::ParagraphKind;
-    let (pdf, paragraphs) = numbered_papers();
-    let mut s = Session::new();
-    let id = s.open("numbered.pdf", None, Arc::new(pdf), None).unwrap();
-    let page = s.get(id).unwrap().export_pages().remove(0);
-    let texts: Vec<&str> = page.blocks.iter().map(|b| b.text.as_str()).collect();
-    assert!(page.blocks.iter().all(|b| b.text.split_whitespace().count() > 1), "no block is a bare number: {texts:?}");
-    for n in 1..=3 {
-        let items: Vec<_> =
-            page.blocks.iter().filter(|b| matches!(b.kind, ParagraphKind::Numbered(_)) && b.text.starts_with(&format!("{n}. "))).collect();
-        assert_eq!(items.len(), 1, "item {n} is one numbered block: {texts:?}");
-        assert!(items[0].text.contains(&paragraphs[n - 1][0]), "item {n}: {texts:?}");
-    }
-    assert_eq!(page.blocks.iter().filter(|b| matches!(b.kind, ParagraphKind::Numbered(_))).count(), 3, "{texts:?}");
-    // The Word file has three numbered paragraphs.
-    let xml = docx_part(&s.get(id).unwrap().export_office(compare::OfficeFormat::Docx), "word/document.xml");
-    assert_eq!(xml.matches("<w:numPr>").count(), 3, "{xml}");
+/// The paragraphs of a DOCX body, each as (whether it is a list item, its runs' text joined, its
+/// number of runs).
+fn docx_paragraphs(xml: &str) -> Vec<(bool, String, usize)> {
+    xml.split("</w:p>")
+        .filter(|chunk| chunk.contains("<w:p>") || chunk.contains("<w:p "))
+        .map(|chunk| {
+            let mut text = String::new();
+            let mut rest = chunk;
+            while let Some(at) = rest.find("<w:t") {
+                let after = &rest[at + 4..];
+                let Some(open) = after.find('>') else { break };
+                if after.starts_with('>') || after.starts_with(' ') {
+                    let body = &after[open + 1..];
+                    let end = body.find("</w:t>").unwrap_or(body.len());
+                    text.push_str(&body[..end]);
+                    rest = &body[end..];
+                } else {
+                    rest = &after[open..];
+                }
+            }
+            (chunk.contains("<w:numPr>"), text, chunk.matches("<w:r>").count() + chunk.matches("<w:r ").count())
+        })
+        .collect()
 }
 
-/// The rows of a paragraph that the page's blocks cut apart (the first row starts to the right of
-/// the wrapped ones and stops short of where they end, so no edge or middle of the first row lines up
-/// with the row below, and the page's double spacing is wider than a block's own join allows) are
-/// one block, in a paragraph with a typed number and in one without, at either first-line indent.
+/// A numbered paragraph whose number is a text object of its own (a tab before the text) is one
+/// Word paragraph, numbered once and holding its text, not an empty numbered paragraph and a
+/// second, numbered one; the paragraph's wrapped rows, which the page's blocks cut apart, are its
+/// text too. The same holds for paragraphs with no number, at two first-line indents (the first
+/// row starts to the right of the wrapped ones and stops short of them, so no edge or middle of it
+/// lines up with the row below, and the page's double spacing is wider than a block's own join
+/// allows).
 #[test]
-fn the_rows_of_one_paragraph_are_one_block_whatever_cut_them() {
-    use pdfcraft_export::ParagraphKind;
+fn a_paragraph_the_page_cut_into_text_objects_is_one_word_paragraph() {
     let (pdf, numbered) = numbered_papers();
     let mut s = Session::new();
     let id = s.open("numbered.pdf", None, Arc::new(pdf), None).unwrap();
-    let page = s.get(id).unwrap().export_pages().remove(0);
-    let texts: Vec<&str> = page.blocks.iter().map(|b| b.text.as_str()).collect();
-    for (n, rows) in numbered.iter().enumerate() {
-        let want = format!("{}. {}", n + 1, rows.join(" "));
-        let found: Vec<_> = page.blocks.iter().filter(|b| b.text == want).collect();
-        assert_eq!(found.len(), 1, "numbered paragraph {}: {texts:?}", n + 1);
-        assert!(matches!(found[0].kind, ParagraphKind::Numbered(_)), "{:?}", found[0]);
-    }
-    assert_eq!(page.blocks.len(), 3, "{texts:?}");
-    // The same paragraphs without a number: a first-line indent only.
+    let xml = docx_part(&s.get(id).unwrap().export_office(compare::OfficeFormat::Docx), "word/document.xml");
+    let paragraphs = docx_paragraphs(&xml);
+    let items: Vec<&str> = paragraphs.iter().filter(|(item, _, _)| *item).map(|(_, text, _)| text.trim()).collect();
+    let wanted: Vec<String> = numbered.iter().map(|rows| rows.join(" ")).collect();
+    assert_eq!(items, wanted, "three numbered paragraphs, each its own text: {paragraphs:?}");
     for (indent, chars) in [(108.0, 47), (144.0, 50)] {
         let mut lines = Vec::new();
-        let mut paragraphs = Vec::new();
+        let mut wanted = Vec::new();
         let mut top = 150.0;
         for n in 0..3 {
             let rows = [invented_words(chars, n), invented_words(65, n + 1), invented_words(65, n + 2), invented_words(20, n + 3)];
@@ -16342,16 +16339,40 @@ fn the_rows_of_one_paragraph_are_one_block_whatever_cut_them() {
             for (i, row) in rows.iter().enumerate().skip(1) {
                 lines.push((row.clone(), 0, 12.0, 72.0, top + 28.0 * i as f64));
             }
-            paragraphs.push(rows.join(" "));
+            wanted.push(rows.join(" "));
             top += 28.0 * 4.0;
         }
         let mut s = Session::new();
         let id = s.open("indented.pdf", None, Arc::new(fonts_pdf(&["Courier"], &lines)), None).unwrap();
-        let page = s.get(id).unwrap().export_pages().remove(0);
-        let texts: Vec<&str> = page.blocks.iter().map(|b| b.text.as_str()).collect();
-        for want in &paragraphs {
-            assert_eq!(page.blocks.iter().filter(|b| &b.text == want).count(), 1, "indent {indent}: {texts:?}");
-        }
-        assert_eq!(page.blocks.len(), 3, "indent {indent}: {texts:?}");
+        let xml = docx_part(&s.get(id).unwrap().export_office(compare::OfficeFormat::Docx), "word/document.xml");
+        let texts: Vec<String> = docx_paragraphs(&xml).into_iter().map(|(_, text, _)| text.trim().to_string()).filter(|t| !t.is_empty()).collect();
+        assert_eq!(texts, wanted, "indent {indent}");
     }
+}
+
+/// A paragraph whose style changes inside it (an italic phrase in the middle line of three) is one
+/// Word paragraph of several runs, each in its own style, however the producer cut its text
+/// objects and however the wrapped lines start against the ones above.
+#[test]
+fn a_paragraph_with_an_italic_phrase_is_one_word_paragraph_of_several_runs() {
+    let first = invented_words(65, 0);
+    let (head, phrase, tail) = (invented_words(29, 1) + " ", "quixotic z".to_string(), format!(" {}", invented_words(24, 2)));
+    assert_eq!(head.len() + phrase.len() + tail.len(), 65);
+    let last = invented_words(20, 3);
+    let lines = vec![
+        (first.clone(), 0, 12.0, 72.0, 150.0),
+        (head.clone(), 0, 12.0, 72.0, 178.0),
+        (phrase.clone(), 1, 12.0, 72.0 + 7.2 * head.len() as f64, 178.0),
+        (tail.clone(), 0, 12.0, 72.0 + 7.2 * (head.len() + phrase.len()) as f64, 178.0),
+        (last.clone(), 0, 12.0, 72.0, 206.0),
+    ];
+    let mut s = Session::new();
+    let id = s.open("italic.pdf", None, Arc::new(fonts_pdf(&["Courier", "Courier-Oblique"], &lines)), None).unwrap();
+    let xml = docx_part(&s.get(id).unwrap().export_office(compare::OfficeFormat::Docx), "word/document.xml");
+    let paragraphs: Vec<_> = docx_paragraphs(&xml).into_iter().filter(|(_, text, _)| !text.trim().is_empty()).collect();
+    assert_eq!(paragraphs.len(), 1, "{paragraphs:?}");
+    let (_, text, runs) = &paragraphs[0];
+    assert_eq!(text.trim(), format!("{first} {head}{phrase}{tail} {last}"), "{xml}");
+    assert!(*runs >= 3, "the italic phrase is a run of its own: {xml}");
+    assert!(xml.contains("<w:i/>"), "{xml}");
 }

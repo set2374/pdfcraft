@@ -145,6 +145,7 @@ mod tests {
             order: 0,
             metrics: Metrics::default(),
             font: String::new(),
+            paragraph: None,
         }
     }
 

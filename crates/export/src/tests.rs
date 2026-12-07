@@ -16,6 +16,7 @@ fn varied_page(n: usize) -> Page {
             order: 0,
             metrics: Metrics::default(),
             font: String::new(),
+            paragraph: None,
         })
         .collect();
     Page { width: 612.0, height: 792.0, blocks, images: Vec::new(), ocr: false, background: None, rules: Vec::new() }
@@ -61,6 +62,7 @@ fn page() -> Page {
         order: 0,
         metrics: Metrics::default(),
         font: String::new(),
+        paragraph: None,
     };
     Page {
         width: 612.0,
@@ -320,6 +322,7 @@ fn word_overlap_does_not_consume_invoice_body_space() {
         order: 0,
         metrics: Metrics::default(),
         font: String::new(),
+        paragraph: None,
     });
     p.images = page().images;
     let d = docx(&[p], "Invoice");
@@ -482,6 +485,7 @@ fn word_opens_text_with_control_characters_and_long_pages() {
         order: 0,
         metrics: Metrics::default(),
         font: String::new(),
+        paragraph: None,
     });
     let d = docx(&[p.clone()], "Receipt\u{1}");
     let xml = part(&d, "word/document.xml");
@@ -514,6 +518,40 @@ fn a_blocks_font_is_the_family_of_its_runs() {
     p.blocks[1].font.clear();
     let xml = part(&docx(&[p], "Fonts"), "word/document.xml");
     assert!(!xml.contains("w:ascii="), "{xml}");
+}
+
+/// Blocks that carry one paragraph of their producer's are its runs, in the order given, though a
+/// wrapped run starts left of where the run before it ends and the boxes would not link them; a
+/// block of another paragraph is not joined to them however it lies, and blocks with none keep
+/// the geometry's reading.
+#[test]
+fn blocks_of_one_producer_paragraph_are_its_runs_in_the_order_given() {
+    let block = |text: &str, rect: [f64; 4], paragraph: Option<usize>, space_after: bool| Block {
+        text: text.into(),
+        rect,
+        size: 12.0,
+        bold: false,
+        italic: false,
+        font: String::new(),
+        paragraph,
+        color: [0.0; 3],
+        rotation: 0.0,
+        space_around: [false, space_after],
+        kind: ParagraphKind::Body,
+        order: 0,
+        metrics: Metrics::default(),
+    };
+    let blocks = vec![
+        block("alpha beta", [108.0, 700.0, 540.0, 712.0], Some(1), true),
+        block("gamma", [72.0, 686.0, 300.0, 698.0], Some(1), true),
+        block("delta", [300.0, 686.0, 540.0, 698.0], Some(1), false),
+        block("epsilon", [72.0, 672.0, 540.0, 684.0], Some(2), false),
+        block("zeta", [72.0, 600.0, 200.0, 612.0], None, false),
+    ];
+    let paragraphs = layout::paragraphs(&blocks, &[false; 5]);
+    let texts: Vec<String> = paragraphs.iter().map(|runs| runs.iter().map(|r| r.text.as_str()).collect::<String>()).collect();
+    assert_eq!(texts, ["alpha beta gamma delta", "epsilon", "zeta"]);
+    assert_eq!(paragraphs[0].len(), 3);
 }
 
 #[test]
@@ -574,6 +612,7 @@ fn rtf_escapes_and_sizes() {
         order: 0,
         metrics: Metrics::default(),
         font: String::new(),
+        paragraph: None,
     });
     let r = rtf(&[p]);
     assert!(r.starts_with("{\\rtf1") && r.trim_end().ends_with('}'));
@@ -673,6 +712,7 @@ fn table_page() -> Page {
         order: 0,
         metrics: Metrics::default(),
         font: String::new(),
+        paragraph: None,
     };
     Page {
         width: 612.0,
@@ -701,6 +741,7 @@ fn table_page() -> Page {
                 order: 0,
                 metrics: Metrics::default(),
                 font: String::new(),
+                paragraph: None,
             },
         ],
         images: Vec::new(),
@@ -780,6 +821,7 @@ fn a_staircase_of_blocks_is_not_a_huge_table() {
                 order: 0,
                 metrics: Metrics::default(),
                 font: String::new(),
+                paragraph: None,
             }
         })
         .collect();
@@ -812,6 +854,7 @@ fn word_opens_tables_up_to_its_column_limit() {
                         order: 0,
                         metrics: Metrics::default(),
                         font: String::new(),
+                        paragraph: None,
                     }
                 })
             })
@@ -841,6 +884,7 @@ fn block(t: &str, x0: f64, y0: f64, x1: f64, y1: f64) -> Block {
         order: 0,
         metrics: Metrics::default(),
         font: String::new(),
+        paragraph: None,
     }
 }
 
@@ -967,6 +1011,7 @@ fn two_column_body_text_is_not_mistaken_for_a_table() {
         order: 0,
         metrics: Metrics::default(),
         font: String::new(),
+        paragraph: None,
     };
     let p = Page {
         width: 612.0,
@@ -1209,6 +1254,7 @@ fn typed_block(kind: ParagraphKind, text: &str, y: f64) -> Block {
         order: 0,
         metrics: Metrics::default(),
         font: String::new(),
+        paragraph: None,
     }
 }
 
@@ -1282,6 +1328,7 @@ fn caption_indents_and_line_spacing_survive_the_export() {
         order: 0,
         metrics: Metrics { indent_left: 72.0, indent_first: -18.0, line_spacing: 1.5, centred: false },
         font: String::new(),
+        paragraph: None,
     };
     let doc = craft_docx::read(&docx(&[typed_page(vec![caption])], "Caption")).unwrap();
     let para = body_paragraphs(&doc).first().copied().expect("the caption is one paragraph");
@@ -1361,6 +1408,7 @@ fn a_centred_heading_is_centred_in_word() {
     let centred = Block {
         metrics: Metrics { centred: true, ..Metrics::default() },
         font: String::new(),
+        paragraph: None,
         ..typed_block(ParagraphKind::SectionHeading { level: 2 }, "ARGUMENT", 700.0)
     };
     let margin = typed_block(ParagraphKind::SectionHeading { level: 3 }, "THE FACTS", 680.0);
@@ -1403,6 +1451,7 @@ fn markdown_escapes_markup_and_keeps_emphasis_and_tables() {
         order: 0,
         metrics: Metrics::default(),
         font: String::new(),
+        paragraph: None,
     };
     let p = Page {
         width: 612.0,
@@ -1466,6 +1515,7 @@ fn two_column_and_turned_text_export_in_reading_order() {
         order: 0,
         metrics: Metrics::default(),
         font: String::new(),
+        paragraph: None,
     };
     let columns = Page {
         width: 595.0,
@@ -1509,6 +1559,7 @@ fn two_column_and_turned_text_export_in_reading_order() {
         order: 0,
         metrics: Metrics::default(),
         font: String::new(),
+        paragraph: None,
     };
     let rotated = Page {
         width: 792.0,
@@ -2049,6 +2100,7 @@ fn word_rotated_text_is_a_turned_line() {
         order: 0,
         metrics: Metrics::default(),
         font: String::new(),
+        paragraph: None,
     });
     let doc = craft_docx::read(&docx(&[p], "Draft")).unwrap();
     let objects = body_objects(&doc);
