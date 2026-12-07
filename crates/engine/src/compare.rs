@@ -293,26 +293,32 @@ fn read_pieces(pieces: &[Piece], info: &pdfcraft_render::PageInfo, visible_rect:
     }
     // Lines are formed in the ORIGINAL block order: a new line starts when the next word's
     // baseline leaves the current one (not when layout feels like re-ordering the page).
+    // A word a gutter away along the baseline (the rule `analyze_page` forms its own lines by) is
+    // the next column's, not this line's.
     let mut lines: Vec<Line> = Vec::new();
+    let mut extents: Vec<Rect> = Vec::new();
     let mut kinds: Vec<RegionKind> = Vec::new();
     let mut line_of_word: Vec<usize> = Vec::with_capacity(words.len());
     for (i, word) in words.iter().enumerate() {
         let centre = |r: [f32; 4]| (r[1] + r[3]) / 2.0;
-        let new_line = match lines.last() {
+        let rect = Rect::new(word.rect[0], word.rect[1], word.rect[2], word.rect[3]);
+        let new_line = match lines.last().zip(extents.last()) {
             None => true,
-            Some(line) => match line.words.first() {
+            Some((line, extent)) => match line.words.first() {
                 None => true,
                 Some(first) => {
                     let height = (word.rect[3] - word.rect[1]).max(1.0);
-                    (centre(word.rect) - centre(first.rect)).abs() > 0.6 * height
+                    (centre(word.rect) - centre(first.rect)).abs() > 0.6 * height || !pdfcraft_ocr::within_row_gap(*extent, rect)
                 }
             },
         };
         if new_line {
             lines.push(Line { words: vec![word.clone()] });
+            extents.push(rect);
             kinds.push(kind[i]);
-        } else if let Some(line) = lines.last_mut() {
+        } else if let (Some(line), Some(extent)) = (lines.last_mut(), extents.last_mut()) {
             line.words.push(word.clone());
+            *extent = extent.union(rect);
         }
         line_of_word.push(lines.len().saturating_sub(1));
     }

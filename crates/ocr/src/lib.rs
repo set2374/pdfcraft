@@ -39,7 +39,7 @@ pub use ocrs::{
     ALPHABET, DETECTION_MODEL, DETECTION_MODEL_SHA256, LANGUAGES, Models, Ocr, OcrsRecognizer, RECOGNITION_MODEL, RECOGNITION_MODEL_SHA256,
 };
 
-pub use page_layout::{Rect, Region, RegionKind, analyze_page, caption_columns};
+pub use page_layout::{Rect, Region, RegionKind, analyze_page, caption_columns, within_row_gap};
 pub use pdfcraft_fonts::TextPlan;
 pub use pdfcraft_fonts::helvetica_width;
 pub use synthesis::{BULLETS, Decimal, Paragraph, ParagraphKind, is_item_marker, synthesize, synthesize_with_lines, synthesize_with_rects};

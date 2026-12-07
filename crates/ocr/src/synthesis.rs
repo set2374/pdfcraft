@@ -466,14 +466,17 @@ fn continues(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
     }
 }
 
-/// Whether two lines are a line spacing apart: close enough to be one paragraph (a blank line
-/// between them opens a new one). A line spacing is the page's own pitch, so a double-spaced page's
+/// Whether two lines are a line spacing apart, the second below the first: close enough to be one
+/// paragraph (a blank line between them opens a new one). A line spacing is the page's own pitch, so a double-spaced page's
 /// lines are one paragraph's.
 fn close(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
     let height = line.height();
     let gap = line.top - prev.bottom;
     let at_pitch = frame.pitch > 0.0 && line.top - prev.top <= PITCH_SHARE * frame.pitch;
-    height > 0.0 && gap >= -height && (gap <= LINE_GAP * height || at_pitch)
+    // A line under the one before it: two rows on one baseline (a caption's two columns) are no
+    // line spacing apart, however close their boxes.
+    let below = line.top - prev.top > 0.5 * height;
+    height > 0.0 && below && gap >= -height && (gap <= LINE_GAP * height || at_pitch)
 }
 
 /// Whether two line heights are one font's: within 5 % of their mean.
@@ -909,6 +912,18 @@ mod tests {
         assert_eq!(after("filed by;", "J."), 1);
         assert_eq!(after("thirty", "\u{2022}"), 2);
         assert_eq!(after("thirty", "\u{F0B7}"), 2);
+    }
+
+    /// Two lines on one baseline, a gutter apart (a party line and a title in a caption's two
+    /// columns), are not one paragraph, though their boxes touch.
+    #[test]
+    fn two_lines_on_one_baseline_are_two_paragraphs() {
+        let paragraphs = synthesize(&[region(
+            RegionKind::Text,
+            0,
+            vec![words_at("PARTY NAME HOLDINGS LLC,", LEFT, 200.0, BODY), words_at("NOTICE OF FILING BY", 400.0, 200.0, BODY)],
+        )]);
+        assert_eq!(paragraphs.len(), 2, "{paragraphs:?}");
     }
 
     /// A heading that wraps leaves its last word alone on a line: the word is part of the heading,

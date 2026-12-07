@@ -481,3 +481,24 @@ Root-Cause Review:
 - Fix strategy: correct each where it is made: the synthesizer's item rule, the bullet and marker test, the run linking.
 - Regression test: the tests above; `a_paragraph_the_page_cut_into_text_objects_is_one_word_paragraph` also guards the table.
 - Blast radius: scans and text pages (bullets and lettered items now open a paragraph in the synthesizer); text pages only for the column split and marker style; a table whose first column holds typed numbers. Not run here: no Rust build on this Mac.
+
+## Lines are formed across a gutter nowhere: `crates/engine/src/compare.rs` (read_pieces), `crates/ocr/src/synthesis.rs` (close)
+
+Native-Code-First Review:
+- Need: text a gutter apart on one baseline (a caption's party line and the title beside it) is two lines of the synthesizer, so two paragraphs, as the page's own layout analysis already reads it.
+- Search: crates/ocr/src/page_layout.rs (`cluster_lines`, `joins_row`, `WORD_GAP`, `caption_columns`), crates/engine/src/compare.rs (`read_pieces`, `line_rect`), crates/ocr/src/synthesis.rs (`close`, `continues`, `Frame::of`), crates/ocr/Cargo.toml and crates/engine/Cargo.toml (no new dependency).
+- Native option: `joins_row` is the rule `analyze_page` forms its lines by, a horizontal gap of at most four line heights; its gap half is split out as `within_row_gap` (the same constant, used by `joins_row` itself) and exported; `read_pieces` keeps the stream-order line formation it has and asks the same gap question of each word.
+- Gap: `read_pieces` formed its own lines by baseline alone and so put both columns of a caption row into one line; `close` accepted two lines on one baseline as a line spacing apart.
+- Decision: extend: the gap test in `read_pieces` and a downward-advance test in `close`; the engine's column split in `link_runs` is kept until the benchmark says it is not needed.
+- Duplication check: one gap constant and one gap function; no second line rule.
+
+Root-Cause Review:
+- Symptom: a caption's party line and the heading beside it were one paragraph, and the heading's score fell from 100 to 50.
+- Reproduction: engine tests.rs `a_party_line_and_a_heading_on_one_baseline_are_two_paragraphs` and ocr synthesis `two_lines_on_one_baseline_are_two_paragraphs`.
+- Source: crates/engine/src/compare.rs `read_pieces` formed a line from any words on one baseline, however far apart; crates/ocr/src/synthesis.rs `close` accepted a gap down to minus one line height, so rows on one baseline were a line spacing apart.
+- Root cause: the line was the wrong unit: the synthesizer's lines are the base of its paragraphs, its page frame (column edges, centring, short lines) and `caption_columns`, which wants one line per column row, and a line across a gutter hid the columns from all three; `analyze_page` already forms its lines with a gap rule and the reader dropped it.
+- Evidence: caption_columns' own tests (one line per column row, the right column found where a line stands higher than the one before it), its doc (left column to its end, then the right), `cluster_lines` and `joins_row`, and the benchmark: the party line and title on one baseline, 141 points apart.
+- Scope: any text page whose rows stand in columns on one baseline (captions, signature blocks, two-column text); scans share `read_pieces` and are changed only where consecutive recognised words stand a gutter apart on one baseline.
+- Fix strategy: form the lines by the gap rule the layout analysis uses, and make `close` mean what it says (a line spacing below).
+- Regression test: the two tests above; the caption_columns tests, which already give one line per column row, and the existing caption tests are the check.
+- Blast radius: text pages with columns on shared baselines; a scan whose recognised words alternate between columns on one baseline. Not run here: no Rust build on this Mac.

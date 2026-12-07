@@ -270,8 +270,16 @@ fn joins_row(line: Rect, word: Rect) -> bool {
     if overlap < 0.5 * height {
         return false;
     }
+    within_row_gap(line, word)
+}
+
+/// Whether `word` is no more than [`WORD_GAP`] line heights from the line `line` covers across
+/// (the shorter of the two heights): a wider gap is a gutter or a right-aligned column, which is
+/// another line even where the baseline is the same.
+pub fn within_row_gap(line: Rect, word: Rect) -> bool {
+    let height = line.height().min(word.height());
     let gap = (word.left - line.right).max(line.left - word.right);
-    gap <= WORD_GAP * height
+    height.is_finite() && gap <= WORD_GAP * height
 }
 
 /// Whether `next` continues the block `prev` covers: it starts below it by no more than

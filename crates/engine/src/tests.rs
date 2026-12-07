@@ -16368,6 +16368,25 @@ fn blocks_a_gutter_apart_on_one_line_are_not_one_paragraph() {
     assert!(texts.iter().any(|t| t.contains("epsilon") && !t.contains("alpha")), "{texts:?}");
 }
 
+/// A party line at the left and a heading at the right that stand on one baseline are two lines,
+/// so two paragraphs, and the heading stays a heading (with its last word, which wrapped).
+#[test]
+fn a_party_line_and_a_heading_on_one_baseline_are_two_paragraphs() {
+    let mut lines = vec![
+        ("ALPHA BETA GAMMA LLC,".to_string(), 0, 12.0, 72.0, 400.0),
+        ("NOTICE OF FILING BY".to_string(), 1, 12.0, 360.0, 400.0),
+        ("REVIEW".to_string(), 1, 12.0, 360.0, 414.0),
+    ];
+    lines.extend((0..3).map(|i| (invented_words(65, i), 0, 12.0, 72.0, 450.0 + 28.0 * i as f64)));
+    let mut s = Session::new();
+    let id = s.open("baseline.pdf", None, Arc::new(fonts_pdf(&["Courier", "Courier-Bold"], &lines)), None).unwrap();
+    let xml = docx_part(&s.get(id).unwrap().export_office(compare::OfficeFormat::Docx), "word/document.xml");
+    let texts: Vec<String> = docx_paragraphs(&xml).into_iter().map(|(_, text, _)| text.trim().to_string()).collect();
+    assert!(texts.iter().any(|t| t == "ALPHA BETA GAMMA LLC,"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "NOTICE OF FILING BY REVIEW"), "{texts:?}");
+    assert!(xml.contains("<w:pStyle w:val=\"Heading"), "the heading keeps its style: {xml}");
+}
+
 /// A paragraph whose style changes inside it (an italic phrase in the middle line of three) is one
 /// Word paragraph of several runs, each in its own style, however the producer cut its text
 /// objects and however the wrapped lines start against the ones above.
