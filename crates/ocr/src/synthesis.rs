@@ -921,7 +921,7 @@ mod tests {
         let paragraphs = synthesize(&[region(
             RegionKind::Text,
             0,
-            vec![words_at("PARTY NAME HOLDINGS LLC,", LEFT, 200.0, BODY), words_at("NOTICE OF FILING BY", 400.0, 200.0, BODY)],
+            vec![words_at("PARTY NAME GROUP LLC,", LEFT, 200.0, BODY), words_at("NOTICE OF FILING BY", 400.0, 200.0, BODY)],
         )]);
         assert_eq!(paragraphs.len(), 2, "{paragraphs:?}");
     }
