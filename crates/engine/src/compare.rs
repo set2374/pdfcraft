@@ -291,36 +291,59 @@ fn read_pieces(pieces: &[Piece], info: &pdfcraft_render::PageInfo, visible_rect:
             }
         }
     }
-    // Lines are formed in the ORIGINAL block order: a new line starts when the next word's
-    // baseline leaves the current one (not when layout feels like re-ordering the page).
-    // A word a gutter away along the baseline (the rule `analyze_page` forms its own lines by) is
-    // the next column's, not this line's.
-    let mut lines: Vec<Line> = Vec::new();
-    let mut extents: Vec<Rect> = Vec::new();
-    let mut kinds: Vec<RegionKind> = Vec::new();
-    let mut line_of_word: Vec<usize> = Vec::with_capacity(words.len());
+    // Lines are formed in the ORIGINAL block order (not when layout feels like re-ordering the page).
+    // First the rows: a new one starts when the next word's baseline leaves the current one.
+    let centre = |r: [f32; 4]| (r[1] + r[3]) / 2.0;
+    let mut rows: Vec<Vec<usize>> = Vec::new();
     for (i, word) in words.iter().enumerate() {
-        let centre = |r: [f32; 4]| (r[1] + r[3]) / 2.0;
-        let rect = Rect::new(word.rect[0], word.rect[1], word.rect[2], word.rect[3]);
-        let new_line = match lines.last().zip(extents.last()) {
-            None => true,
-            Some((line, extent)) => match line.words.first() {
-                None => true,
-                Some(first) => {
-                    let height = (word.rect[3] - word.rect[1]).max(1.0);
-                    (centre(word.rect) - centre(first.rect)).abs() > 0.6 * height || !pdfcraft_ocr::within_row_gap(*extent, rect)
-                }
-            },
-        };
-        if new_line {
-            lines.push(Line { words: vec![word.clone()] });
-            extents.push(rect);
-            kinds.push(kind[i]);
-        } else if let (Some(line), Some(extent)) = (lines.last_mut(), extents.last_mut()) {
-            line.words.push(word.clone());
-            *extent = extent.union(rect);
+        let on_row = rows.last().and_then(|row| row.first()).and_then(|first| words.get(*first)).is_some_and(|first| {
+            let height = (word.rect[3] - word.rect[1]).max(1.0);
+            (centre(word.rect) - centre(first.rect)).abs() <= 0.6 * height
+        });
+        match rows.last_mut() {
+            Some(row) if on_row => row.push(i),
+            _ => rows.push(vec![i]),
         }
-        line_of_word.push(lines.len().saturating_sub(1));
+    }
+    let word_rect = |i: usize| words.get(i).map_or(Rect::new(0.0, 0.0, 0.0, 0.0), |w| Rect::new(w.rect[0], w.rect[1], w.rect[2], w.rect[3]));
+    let extents: Vec<Rect> =
+        rows.iter().map(|row| row.iter().map(|i| word_rect(*i)).reduce(Rect::union).unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0))).collect();
+    // A row is cut into lines where its words stand a gutter apart: a gap wider than the layout
+    // analysis's own row gap (`within_row_gap`) that no neighbouring row crosses, as the lines on
+    // either side of a caption's columns do not. A blank filled in on one line of a sentence is as
+    // wide, but the rows above and below run straight across it.
+    let gutter = |row: usize, line: Rect, word: Rect| {
+        if pdfcraft_ocr::within_row_gap(line, word) {
+            return false;
+        }
+        let cut = if word.left >= line.right { (line.right + word.left) / 2.0 } else { (word.right + line.left) / 2.0 };
+        let slack = 0.5 * line.height().min(word.height());
+        let crossed = |neighbour: Option<&Rect>| neighbour.is_some_and(|n| n.left < cut - slack && n.right > cut + slack);
+        !crossed(row.checked_sub(1).and_then(|before| extents.get(before))) && !crossed(extents.get(row.saturating_add(1)))
+    };
+    let mut lines: Vec<Line> = Vec::new();
+    let mut kinds: Vec<RegionKind> = Vec::new();
+    let mut line_of_word: Vec<usize> = vec![0; words.len()];
+    for (r, row) in rows.iter().enumerate() {
+        let mut extent: Option<Rect> = None;
+        for &i in row {
+            let (rect, Some(word)) = (word_rect(i), words.get(i)) else { continue };
+            let apart = extent.is_some_and(|line| gutter(r, line, rect));
+            match lines.last_mut().zip(extent) {
+                Some((line, line_extent)) if !apart => {
+                    line.words.push(word.clone());
+                    extent = Some(line_extent.union(rect));
+                }
+                _ => {
+                    lines.push(Line { words: vec![word.clone()] });
+                    kinds.push(kind[i]);
+                    extent = Some(rect);
+                }
+            }
+            if let Some(slot) = line_of_word.get_mut(i) {
+                *slot = lines.len().saturating_sub(1);
+            }
+        }
     }
     // A caption set in two columns is a table's two cells: the lines of both columns are marked
     // so the writer can make it one.

@@ -557,3 +557,24 @@ Root-Cause Review:
 - Fix strategy: measure the advance between the lines' middles, against the page's body line height.
 - Regression test: the ocr test above; the same-baseline caption tests are the check that equal middles still do not continue.
 - Blast radius: scanned pages: a line whose middle is under half a body line height below the one above is on its baseline, otherwise it is the next line. The 2011 scans' rerun is the check. Not run here: no Rust build on this Mac.
+
+## A gutter is a channel the neighbouring rows keep clear: `crates/engine/src/compare.rs` (read_pieces)
+
+Native-Code-First Review:
+- Need: a row is cut into lines only at a gutter (a channel of white space the rows above and below keep clear), not at any wide gap on one line.
+- Search: crates/ocr/src/reading_order.rs (`gutter`, `read`, the `clear` test: a line crosses a gutter when it reaches `OVERHANG` line heights past it on both sides), crates/ocr/src/page_layout.rs (`within_row_gap`, `caption_columns`, `same_block`), crates/engine/src/compare.rs (`read_pieces`), crates/ocr/Cargo.toml and crates/engine/Cargo.toml (no new dependency).
+- Native option: the reading order already defines a gutter this way (the gap in a row, and lines on either side that do not cross it), and `within_row_gap` is the width rule; both are reused as definitions here, the first as the crossing test on the neighbouring rows' extents.
+- Gap: the width rule alone cut printed forms at their fill-in blanks ("held in Room ____ at the Courthouse"), four new breaks on one scan.
+- Decision: extend `read_pieces`: rows by baseline first, then a cut at a gap `within_row_gap` refuses only when neither neighbouring row crosses the middle of the gap.
+- Duplication check: the crossing test is the reading order's, applied to rows of this module's own words; no second width constant.
+
+Root-Cause Review:
+- Symptom: the printed-form lines of a scanned order broke at their blanks: four breaks new against the round before (the next paragraph starts lower case after an unended line).
+- Reproduction: engine tests.rs `a_blank_in_a_sentence_is_no_gutter_and_a_column_gap_is` (a blank on the middle line of three runs of one paragraph stays one; two columns of three rows give no paragraph holding both) and `a_party_line_and_a_heading_on_one_baseline_are_two_paragraphs`.
+- Source: crates/engine/src/compare.rs, `read_pieces`: a gap wider than four heights on one baseline began a new line.
+- Root cause: the rule took the width of a gap for what a gutter is; a gutter is a vertical channel through several rows, and a fill-in blank is a gap in one row that the rows above and below run across.
+- Evidence: the four breaks all stand at a blank wider than four heights ("held in Room", "referred", "should not", "upon all papers" before a blank), in lines whose neighbours run across it; the caption's party line and title, 141 points apart, have neighbours (the line above and below) that keep clear of it.
+- Scope: any text or recognised page with a wide gap in a line: blanks, tab leaders, a date beside a signature; they are lines of one row unless the rows above and below keep the gap clear.
+- Fix strategy: take the gutter from the neighbouring rows, as the reading order does.
+- Regression test: the tests above.
+- Blast radius: text and scanned pages: rows with a wide gap that a neighbouring row runs across stay one line; a gap with an empty channel on both sides is cut as before. Not run here: no Rust build on this Mac.
