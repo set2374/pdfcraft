@@ -208,6 +208,12 @@ struct Placed {
     all_bold: bool,
     /// Whether any word of the line that has a letter or a digit is set in bold.
     any_bold: bool,
+    /// The width of the line's first word; 0.0 when its box is not a box.
+    first_word: f32,
+    /// The line's own word space: the narrowest gap between two of its neighbouring words (0.0 for
+    /// a line of one word). A justified line's spaces are as wide as it needs, so it is the line's
+    /// own, not a fixed share of its height, that says how much room a further word takes.
+    word_space: f32,
 }
 
 impl Placed {
@@ -220,6 +226,14 @@ impl Placed {
         }
         let lettered = || line.words.iter().filter(|word| word.text.chars().any(char::is_alphanumeric));
         let (all_bold, any_bold) = (lettered().count() > 0 && lettered().all(|word| word.bold), lettered().any(|word| word.bold));
+        let width = |word: &crate::Word| word.rect[2] - word.rect[0];
+        let first_word = line.words.first().map(width).filter(|w| w.is_finite() && *w > 0.0).unwrap_or(0.0);
+        let word_space = line
+            .words
+            .windows(2)
+            .filter_map(|pair| Some(pair.get(1)?.rect[0] - pair.first()?.rect[2]))
+            .filter(|gap| gap.is_finite() && *gap >= 0.0)
+            .fold(f32::INFINITY, f32::min);
         let mut placed = Placed {
             text,
             left: f32::INFINITY,
@@ -229,6 +243,8 @@ impl Placed {
             at_neighbour_edge: false,
             all_bold,
             any_bold,
+            first_word,
+            word_space: if word_space.is_finite() { word_space } else { 0.0 },
         };
         for word in &line.words {
             let [left, top, right, bottom] = word.rect;
@@ -476,7 +492,12 @@ pub fn is_item_marker(text: &str) -> bool {
 /// Whether `text`, the line after `prev`, opens a list item by a typed marker no sentence starts with: a number (`(3)`,
 /// `3)`, `3.`), or a letter or roman numeral in brackets or before a `)` (`(c)`, `d)`, `(iv)`), and `prev` ends an item (a `;`, `:` or full stop that ends a sentence, or `and` or `or`). A
 /// upper case letter before a full stop (`J.`) or a short word (`Dr.`) is the start of a name, not an item.
-fn opens_item(prev: &str, text: &str) -> bool {
+/// A line ends its item only where the writer broke it: a line that ran to the column's right edge
+/// because the next line's first word would not have fitted in the room left there wrapped, and
+/// ends nothing, whatever its last character is. A bullet never continues a sentence, so it opens an
+/// item wherever the line before it ends.
+fn opens_item(prev_line: &Placed, line: &Placed, frame: &Frame) -> bool {
+    let (prev, text) = (prev_line.text.as_str(), line.text.as_str());
     if text.trim_start().starts_with(BULLETS) {
         return true;
     }
@@ -496,7 +517,10 @@ fn opens_item(prev: &str, text: &str) -> bool {
     // an upper case one is an initial.
     let lower = one_letter && token.chars().all(char::is_lowercase);
     let letter = (bracketed && (one_letter || is_roman_number(token))) || lower;
-    ended && (numeral || letter)
+    // The room left on the line before, against the first word of this one and a word space (the
+    // line before's own).
+    let wrapped = frame.right - prev_line.right < line.first_word + prev_line.word_space;
+    ended && !wrapped && (numeral || letter)
 }
 
 /// Whether `word` is an abbreviation with its full stop that names the number written after it
@@ -531,7 +555,7 @@ fn continues(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> boo
             !frame.short(prev)
                 && close(prev, line, frame)
                 && !opens_paragraph(prev, line, frame)
-                && !opens_item(&prev.text, &line.text)
+                && !opens_item(prev, line, frame)
                 && !returns_to_hang(first, prev, line, frame)
         }
         // A heading that wrapped leaves its last word alone on a line, which is no heading by
@@ -955,13 +979,23 @@ mod tests {
         assert!(paragraphs.iter().all(|p| p.text.starts_with("The ")), "{paragraphs:?}");
     }
 
-    /// A line that opens with a typed item marker opens an item, whatever the line before it:
-    /// items of one indent that each fill the line are not one paragraph, while a line that starts
+    /// Two lines wider than the lines the tests below look at, which set the column's right edge a
+    /// few words past them: a line that ends partway across the column has room for another word.
+    fn wide_lines(top: f32) -> Vec<Vec<Word>> {
+        let wide = |top: f32| words_at(&format!("{BODY_LINE} and so on and so on"), LEFT, top, BODY);
+        vec![wide(top), wide(top + 18.0)]
+    }
+
+    /// A line that opens with a typed item marker opens an item, whatever the line before it, once
+    /// that line ended its item (it stops short of the right edge, so the writer broke it):
+    /// items of one indent are not one paragraph, while a line that starts
     /// with a name or a year in brackets is a wrapped line.
     #[test]
     fn a_line_led_by_an_item_marker_opens_a_paragraph() {
         let item = |marker: &str, top: f32| words_at(&format!("{marker} {BODY_LINE};"), LEFT, top, BODY);
-        let items = synthesize(&[region(RegionKind::Text, 0, vec![item("(a)", 200.0), item("(b)", 218.0), item("(iv)", 236.0), item("3)", 254.0)])]);
+        let mut rows = wide_lines(164.0);
+        rows.extend([item("(a)", 200.0), item("(b)", 218.0), item("(iv)", 236.0), item("3)", 254.0)]);
+        let items = synthesize(&[region(RegionKind::Text, 0, rows)]);
         assert_eq!(items.len(), 4, "{items:?}");
         let wrapped = |start: &str| {
             synthesize(&[region(
@@ -978,12 +1012,9 @@ mod tests {
         // end of an item (`; and`) it opens the next.
         let after = |end: &str, start: &str| {
             let top = |line: &str, top: f32| words_at(line, LEFT, top, BODY);
-            synthesize(&[region(
-                RegionKind::Text,
-                0,
-                vec![top(&format!("{BODY_LINE} {end}"), 200.0), top(&format!("{start} days said so the item ran on and on and on"), 218.0)],
-            )])
-            .len()
+            let mut rows = wide_lines(164.0);
+            rows.extend([top(&format!("{BODY_LINE} {end}"), 200.0), top(&format!("{start} days said so the item ran on and on and on"), 218.0)]);
+            synthesize(&[region(RegionKind::Text, 0, rows)]).len()
         };
         assert_eq!(after("thirty", "(30)"), 1);
         assert_eq!(after("one", "(1)"), 1);
@@ -999,18 +1030,44 @@ mod tests {
         // A full stop after an abbreviation that names the number after it ends no item: that number
         // is the one it names, even alone on a line. After a sentence's end it opens the next item.
         let lone = |end: &str| {
-            synthesize(&[region(
-                RegionKind::Text,
-                0,
-                vec![words_at(&format!("{BODY_LINE} {end}"), LEFT, 200.0, BODY), words_at("2.", LEFT, 218.0, BODY)],
-            )])
-            .len()
+            let mut rows = wide_lines(164.0);
+            rows.extend([words_at(&format!("{BODY_LINE} {end}"), LEFT, 200.0, BODY), words_at("2.", LEFT, 218.0, BODY)]);
+            synthesize(&[region(RegionKind::Text, 0, rows)]).len()
         };
         for end in ["Action No.", "Index Nos.", "Vol.", "at p.", "at pp.", "para.", "Art.", "(No."] {
             assert_eq!(lone(end), 1, "{end}");
         }
         for end in ["filed.", "denied.", "a motion.", "; and", "filed:"] {
             assert_eq!(lone(end), 2, "{end}");
+        }
+    }
+
+    /// A line ends its item only where the writer broke it. A line that runs to the column's right
+    /// edge, with no room for the first word of the next line, wrapped: the marker on the next line
+    /// is the sentence going on, whatever the wrapped line ends in. A line that stops partway across
+    /// has room for that word, so the writer ended it and the marker opens an item.
+    #[test]
+    fn a_marker_after_a_wrapped_line_is_the_sentence_going_on() {
+        let right = right_edge(&words_at(BODY_LINE, LEFT, 0.0, BODY));
+        let edge = |text: &str, left: f32, top: f32| fitted(text, left, right, top);
+        // (the line before's end, the next line, how many paragraphs the lines make when the line
+        // before runs to the edge, and when it stops 60 short of it)
+        for (end, next, wrapped, partway) in [
+            ("of the motion and asks the Court;", "(2) of the motion", 1, 2),
+            ("of the motion and asks the Court; and", "(b) of the motion", 1, 2),
+            ("of the motion and asks the Court:", "(1) of the motion", 1, 2),
+            ("of the motion and asks the Court.", "2.", 1, 2),
+            ("of the motion and asks the Court;", "b.", 1, 2),
+        ] {
+            // A first line indented, then lines at the margin, as a paragraph sets them.
+            let before = |fit: bool| {
+                let last = if fit { edge(end, LEFT, 218.0) } else { fitted(end, LEFT, right - 60.0, 218.0) };
+                let rows =
+                    vec![edge("Plaintiff submits this memorandum of law in support", LEFT + 36.0, 200.0), last, words_at(next, LEFT, 236.0, BODY)];
+                synthesize(&[region(RegionKind::Text, 0, rows)]).len()
+            };
+            assert_eq!(before(true), wrapped, "{end} / {next}: runs to the edge");
+            assert_eq!(before(false), partway, "{end} / {next}: stops partway");
         }
     }
 
