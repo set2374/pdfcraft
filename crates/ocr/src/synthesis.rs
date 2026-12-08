@@ -1024,7 +1024,7 @@ mod tests {
             0,
             vec![
                 words_at(BODY_LINE, LEFT, 200.0, BODY),
-                words_at("Exhibit B. The pleading submits this memorandum of law in the", LEFT, 218.0, BODY),
+                words_at("Exhibit B. The motion submits this memorandum of law in the", LEFT, 218.0, BODY),
                 words_at(BODY_LINE, LEFT, 236.0, BODY),
                 words_at("of the motion and asks the Court to grant it.", LEFT, 254.0, BODY),
             ],
@@ -1377,9 +1377,9 @@ mod tests {
                 vec![
                     body.clone(),
                     words_at(BODY_LINE, LEFT, 218.0, BODY),
-                    block(236.0, "The Court has long held that the burden of proof"),
+                    block(236.0, "The Court has long held that the onus of proof"),
                     block(254.0, "rests with the party that seeks the relief and that"),
-                    block(272.0, "a bare assertion in a pleading does not meet it"),
+                    block(272.0, "a bare assertion in a petition does not meet it"),
                     words_at(last, LEFT + inset_left, 290.0, BODY),
                     words_at(BODY_LINE, LEFT, 326.0, BODY),
                 ],
