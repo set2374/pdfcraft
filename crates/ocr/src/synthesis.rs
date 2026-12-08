@@ -163,6 +163,7 @@ pub fn synthesize_with_lines(regions: &[Region]) -> Vec<(Paragraph, crate::page_
         if block_kind(region.kind).is_some() {
             if !pending.is_empty() {
                 builder.rect = pending_rect.take().unwrap_or(region.rect);
+                mark_shared_edges(&mut pending, &frame);
                 builder.flowing(&pending);
                 pending.clear();
             }
@@ -180,6 +181,7 @@ pub fn synthesize_with_lines(regions: &[Region]) -> Vec<(Paragraph, crate::page_
         if let Some(rect) = pending_rect {
             builder.rect = rect;
         }
+        mark_shared_edges(&mut pending, &frame);
         builder.flowing(&pending);
     }
     let mut paragraphs = builder.out;
@@ -196,6 +198,10 @@ struct Placed {
     top: f32,
     right: f32,
     bottom: f32,
+    /// Whether the line before or the line after it, close by, starts at this line's left edge:
+    /// the line is set at an indent with a block of lines, not alone in the middle. Known only
+    /// once the lines it stands among are (see [`mark_shared_edges`]); false until then.
+    at_neighbour_edge: bool,
 }
 
 impl Placed {
@@ -206,7 +212,8 @@ impl Placed {
         if text.trim().is_empty() {
             return None;
         }
-        let mut placed = Placed { text, left: f32::INFINITY, top: f32::INFINITY, right: f32::NEG_INFINITY, bottom: f32::NEG_INFINITY };
+        let mut placed =
+            Placed { text, left: f32::INFINITY, top: f32::INFINITY, right: f32::NEG_INFINITY, bottom: f32::NEG_INFINITY, at_neighbour_edge: false };
         for word in &line.words {
             let [left, top, right, bottom] = word.rect;
             if ![left, top, right, bottom].iter().all(|value| value.is_finite()) {
@@ -226,6 +233,29 @@ impl Placed {
 
     fn centre(&self) -> f32 {
         (self.left + self.right) / 2.0
+    }
+}
+
+/// Marks the lines that stand at a neighbouring line's left edge. A block set in from both
+/// margins (a quotation, a relief item's wrapped lines, a signature block) is lines of one left
+/// edge, each of which can look centred by its own length; a title set in the middle has edges of
+/// its own. The edges are compared by the tolerance the page's column edges are
+/// (`EDGE_SHARE`), and only for a neighbour that is the next line down ([`close`]), not one that
+/// happens to be listed beside it.
+fn mark_shared_edges(lines: &mut [Placed], frame: &Frame) {
+    let tolerance = EDGE_SHARE * frame.body_height;
+    let shared: Vec<bool> = lines
+        .iter()
+        .enumerate()
+        .map(|(at, line)| {
+            let same_edge = |other: &Placed| (other.left - line.left).abs() <= tolerance;
+            let above = at.checked_sub(1).and_then(|before| lines.get(before)).is_some_and(|other| same_edge(other) && close(other, line, frame));
+            let below = lines.get(at + 1).is_some_and(|other| same_edge(other) && close(line, other, frame));
+            above || below
+        })
+        .collect();
+    for (line, shared) in lines.iter_mut().zip(shared) {
+        line.at_neighbour_edge = shared;
     }
 }
 
@@ -380,12 +410,14 @@ fn role_of(line: &Placed, frame: &Frame) -> Role {
 /// Whether `line` is a title set in the middle of the column: short, narrower than the column,
 /// centred, and no sentence. Court papers centre their headings in the body's own size and mark
 /// them by bold, capitals or underline; the recogniser sees the position, and a left-aligned last
-/// line of a paragraph is never centred.
+/// line of a paragraph is never centred. A line that shares its left edge with the line beside it
+/// is set at an indent with that block, however near the middle its own length puts it.
 fn title_shaped(line: &Placed, frame: &Frame) -> bool {
     let text = line.text.trim();
     let words = text.split_whitespace().count();
     let ends_sentence = text.ends_with(['.', ',', ';', ':']);
     frame.centred(line)
+        && !line.at_neighbour_edge
         && (line.right - line.left) < TITLE_WIDTH * frame.width()
         && (1..=TITLE_WORDS).contains(&words)
         && !ends_sentence
@@ -1235,6 +1267,64 @@ mod tests {
             assert!(headings[0].centred && headings[0].bold && headings[0].text == title, "{title}: {paragraphs:?}");
             assert!(paragraphs.iter().filter(|p| p.kind == ParagraphKind::Body).all(|p| !p.centred), "{title}: {paragraphs:?}");
         }
+    }
+
+    /// `text` as one line spread from `left` to `right`, as a justified or filled line is.
+    fn fitted(text: &str, left: f32, right: f32, top: f32) -> Vec<Word> {
+        let mut words = words_at(text, left, top, BODY);
+        let scale = (right - left) / (right_edge(&words) - left);
+        for word in &mut words {
+            word.rect[0] = left + (word.rect[0] - left) * scale;
+            word.rect[2] = left + (word.rect[2] - left) * scale;
+        }
+        words
+    }
+
+    /// A block of lines set in from the margins is one paragraph of the body's, not a run of centred
+    /// titles whose last line, ending as a sentence does, breaks away: the lines share a left edge,
+    /// and a title set in the middle has edges of its own, so a heading of two lines of different
+    /// lengths is still a centred heading.
+    #[test]
+    fn a_block_set_in_from_the_margins_is_not_a_run_of_centred_titles() {
+        let body = words_at(BODY_LINE, LEFT, 200.0, BODY);
+        let right = right_edge(&body);
+        // (inset from the left margin, inset from the right, the block's short last line)
+        for (inset_left, inset_right, last) in [(72.0, 72.0, "of the motion."), (112.0, 50.0, "of the motion; and")] {
+            let block = |top: f32, text: &str| fitted(text, LEFT + inset_left, right - inset_right, top);
+            let region = region(
+                RegionKind::Text,
+                0,
+                vec![
+                    body.clone(),
+                    words_at(BODY_LINE, LEFT, 218.0, BODY),
+                    block(236.0, "The Court has long held that the burden of proof"),
+                    block(254.0, "rests with the party that seeks the relief and that"),
+                    block(272.0, "a bare assertion in a pleading does not meet it"),
+                    words_at(last, LEFT + inset_left, 290.0, BODY),
+                    words_at(BODY_LINE, LEFT, 326.0, BODY),
+                ],
+            );
+            let paragraphs = synthesize(&[region]);
+            assert_eq!(paragraphs.len(), 3, "inset {inset_left}: {paragraphs:?}");
+            assert!(paragraphs.iter().all(|p| p.kind == ParagraphKind::Body && !p.centred), "inset {inset_left}: {paragraphs:?}");
+            assert!(paragraphs[1].text.ends_with(last), "inset {inset_left}: {paragraphs:?}");
+        }
+        // Two lines of one title, of different lengths, have different left edges: still one centred heading.
+        let region = region(
+            RegionKind::Text,
+            0,
+            vec![
+                body.clone(),
+                words_at(BODY_LINE, LEFT, 218.0, BODY),
+                centred("The Complaint Fails to State a Claim", 254.0, BODY, right),
+                centred("Against Defendant", 272.0, BODY, right),
+                words_at(BODY_LINE, LEFT, 308.0, BODY),
+            ],
+        );
+        let paragraphs = synthesize(&[region]);
+        let headings: Vec<&Paragraph> = paragraphs.iter().filter(|p| matches!(p.kind, ParagraphKind::SectionHeading { .. })).collect();
+        assert_eq!(headings.len(), 1, "{paragraphs:?}");
+        assert!(headings[0].centred && headings[0].text == "The Complaint Fails to State a Claim Against Defendant", "{paragraphs:?}");
     }
 
     /// Headings of one size are levelled by their dress: centred ones above those at the margin.

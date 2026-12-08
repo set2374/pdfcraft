@@ -625,3 +625,24 @@ Root-Cause Review:
 - Fix strategy: fix the definition where both callers read it: the text after the number or letter must be empty (or marks only) or begin with a dash or colon.
 - Regression test: the two tests above: labels `EXHIBIT A`, `Exhibit 3`, `Exhibit 12`, `Exhibit C – Lease`, `Exhibit 7A` stay labels; sentence openings with a full stop, a comma or a verb after the letter, and `Exhibits`, are prose.
 - Blast radius: the exhibit label region and role on scanned and text pages; a cover line written `Exhibit A (continued)` is no longer a label, which reads as a sentence line. Not run here: no Rust build on this Mac.
+
+## A title has edges of its own: `crates/ocr/src/synthesis.rs` (title_shaped, mark_shared_edges)
+
+Native-Code-First Review:
+- Need: the role of a line decided with the lines beside it, so a block set in from both margins is not read as a run of centred titles.
+- Search: crates/ocr/src/synthesis.rs (`role_of`, `title_shaped`, `Frame::centred`, `column_edge`, `returns_to_hang`, `close`, `synthesize_with_lines` where the flowing lines are gathered), crates/ocr/src/page_layout.rs (`same_block`), crates/ocr/Cargo.toml (no new dependency).
+- Native option: the edge tolerance (`EDGE_SHARE` of the body's line height) that the column's edges and `returns_to_hang` already use, and `close` for the next line down; both are reused as they are.
+- Gap: `role_of` sees one line, and `flowing` hands lines to `continues` and `opens_paragraph` which call it again; nothing records that a line stands at a neighbour's left edge.
+- Decision: extend: one field on the private `Placed` set once over the gathered flowing lines by one small function, read by `title_shaped`, so every later `role_of` call (in `continues`, `opens_paragraph`, `run`) agrees without a second rule.
+- Duplication check: not a second centring test; `Frame::centred` is untouched, and the heading levelling and `push()`'s `centred` still read it for headings only (a line that is no longer title-shaped is not a heading).
+
+Root-Cause Review:
+- Symptom: a block quotation set about an inch in from both margins, a relief item's wrapped lines, and a signature block each came out partly as centred headings (written to Word centred, not indented), and the last line of each, which ends as a sentence or in a conjunction, broke off as a paragraph of its own.
+- Reproduction: synthesis.rs `a_block_set_in_from_the_margins_is_not_a_run_of_centred_titles`: four-line blocks at an indent on both sides and at an indent with a narrower right inset (last line short, ending in a full stop, or in `; and`), between body lines at the margin, and a two-line title of unequal lines.
+- Source: crates/ocr/src/synthesis.rs, `title_shaped` (reached from `role_of`): a line is a title when its own centre is near the column's, it is narrower than 0.7 of the column, has at most 14 words and does not end in punctuation.
+- Root cause: a title was judged from one line alone. A block set in from both margins puts every line's centre near the column's, whatever the line's length, so each passes; the title evidence that is missing is the neighbours: lines of a block share a left edge, a title set in the middle has edges of its own. The last line of the block, which ends as a sentence, fails the test and is `Role::Plain`, and `continues` never takes a `Plain` line after a `Label`.
+- Evidence: geometry only: a block of four lines at left 144 and right 468 in a column 72 to 540, the last line from 144 to 234; a block at left 212 whose last line runs 212 to 490; a signature block at left 288 whose last line, one word, runs 288 to 339. Each line's left edge is within half a body line height of the line before or after it; the two lines of a real title differ by half the difference of their lengths.
+- Scope: the class of blocks of two lines or more set in from the margins by a fixed amount whose lines are mixed case or capitals-free, narrower than 0.7 of the column and without closing punctuation; all-capitals lines are still headings by their own test (`heading_shaped`), and a one-line title has no neighbour at its edge.
+- Fix strategy: put the neighbour evidence where the role is decided: mark each gathered line that shares a left edge with the next line up or down (`close`), and let `title_shaped` refuse such a line.
+- Regression test: the test above, and the two existing tests it must keep passing, `a_centred_title_in_body_size_is_a_centred_heading` and `centred_headings_stand_above_those_at_the_margin`.
+- Blast radius: a centred title of two or more lines whose lines have the same width reads as a block at an indent (capitals aside, such a title is rare); every other centred title is unchanged. Not run here: no Rust build on this Mac.
