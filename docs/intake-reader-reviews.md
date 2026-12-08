@@ -709,3 +709,24 @@ Root-Cause Review:
 - Fix strategy: require that the line before did not stand at the column's right edge, within `EDGE_SHARE` of the body's line height, the rule `break_gap` applies in the edit crate.
 - Regression test: the test above (to the edge: 0 short against a tolerance of 6; partway: 60 short, and past `SHORT_LINE`, so `opens_item` is reached), and `a_line_led_by_an_item_marker_opens_a_paragraph`, whose fixtures now sit under two lines that set the column's edge wider than the item lines (the old item lines stood at the edge, which is a wrap under this rule; their assertions are unchanged).
 - Blast radius: a list whose item lines are justified to the right edge and end in `;` reads as one paragraph where its marker is not decimal with text (`2. text` is still its own paragraph by role). Known limit: a ragged-right paragraph whose wrapped line ends more than the tolerance short of the edge still opens an item at a marker after `;`, as before this change. Not run here: no Rust build on this Mac.
+
+## The next marker of the list a paragraph opened ends an item at the edge: `crates/ocr/src/synthesis.rs` (opens_item, follows_marker)
+
+Native-Code-First Review:
+- Need: to tell an item that fills or overruns its last line from a sentence that wrapped, when both stand at the column's right edge.
+- Search: crates/ocr/src/synthesis.rs (`opens_item`, `continues`, which already holds the paragraph's first line, `marker_token`, `is_roman_number`, `to_roman`, `marker_led`), crates/edit/src/text_regions/grouping.rs:467 (`break_gap`, whose edge rule `opens_item` already follows), crates/ocr/Cargo.toml (no new dependency).
+- Native option: `marker_token` reads both markers, `to_roman` gives the numeral's value by the same table `is_roman_number` searches; `continues` passes `first` as it does to `returns_to_hang`.
+- Gap: nothing says one marker is the successor of another; the position of a line cannot say whether the writer ended it at the edge.
+- Decision: extend: one small function beside `opens_item` that compares two markers by style and next value, and a fourth argument to `opens_item`; no second marker parser.
+- Duplication check: `is_item_marker` and `marker_led` ask whether text is a marker; this asks whether one marker follows another.
+
+Root-Cause Review:
+- Symptom: after the edge rule, one item of a relief list in a text PDF merged with the next: a single-line item ending in a semicolon, whose text ran to 550 in a column ending at 540 (that list has its own right indent), followed by the line opening with the next marker; the neighbours end more than the edge tolerance short and still split.
+- Reproduction: synthesis.rs `the_next_marker_after_an_item_at_the_edge_opens_an_item`: single-line items, one of which runs to the column's edge or 4 past it, then a line opening with the next marker (`(c)`, `(iv)`, `2.`, `3)`, `b.`), the same with a marker that is not the successor, and with a paragraph that opened with ordinary words.
+- Source: crates/ocr/src/synthesis.rs, `opens_item`: the edge rule treated every line at the column's right edge as wrapped.
+- Root cause: standing at the edge shows that the writer could not have ended the line sooner, not that they did not end it there: an item that fills or overruns its last line stands at the edge as a wrapped line does, so geometry alone cannot tell them apart. The page gives the missing evidence: the paragraph opened with a marker, and the next line opens with the marker that follows it, so the writer is setting the next member of the list the paragraph opened.
+- Evidence: geometry and markers only: marker at 180, text at 212, the item's right edge at 550 against a column edge of 540; the lines before and after it end at 396, 469, 532 and 477.
+- Scope: any marker line after a line at the edge ending `;`, `:`, a sentence's full stop, `and` or `or`, in a paragraph that opened with a marker of the same style whose successor it is; every other marker after a line at the edge is still the sentence going on.
+- Fix strategy: pass the paragraph's first line to `opens_item`, and let a wrapped line still end an item when the next line's marker is the successor of the first line's (same style; next number, next letter of the same case, or next roman numeral; `(i)` counts as a successor on either reading).
+- Regression test: the test above (to the edge and 4 past; successors `(c)`→`(d)`, `(iv)`→`(v)`, `2.`→`3.`, `3)`→`4)`, `b.`→`c.`; non-successors; a paragraph of ordinary words), and `a_marker_after_a_wrapped_line_is_the_sentence_going_on`, whose first line is ordinary words.
+- Blast radius: a sentence that opens with a marker and wraps at the edge, followed by the next marker with its own paragraph (`(a)` then `(b)` set as separate items that wrap) is split as it was before; a wrapped sentence inside a list whose next line is a bracketed `(i)` after `(h)` splits as an item, which it is. Not run here: no Rust build on this Mac.

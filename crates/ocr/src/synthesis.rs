@@ -481,9 +481,11 @@ pub fn is_item_marker(text: &str) -> bool {
 /// edge is the tolerance the page's column edges are (`EDGE_SHARE` of the body's line height); the
 /// edit crate's `break_gap` (text_regions/grouping.rs) takes a row that reaches the paragraph's right
 /// edge for a wrap by the same rule, and it needs no word widths, so it holds for text rows as well
-/// as recognised words. A bullet never continues a sentence, so it opens an item wherever the line
-/// before it ends.
-fn opens_item(prev_line: &Placed, line: &Placed, frame: &Frame) -> bool {
+/// as recognised words. Where the paragraph opened with a marker and this line opens with the one
+/// that follows it, the writer is setting the next member of the list the paragraph opened, so the
+/// line ended its item even at the edge (an item can fill its last line or overrun it). A bullet
+/// never continues a sentence, so it opens an item wherever the line before it ends.
+fn opens_item(first: &Placed, prev_line: &Placed, line: &Placed, frame: &Frame) -> bool {
     let (prev, text) = (prev_line.text.as_str(), line.text.as_str());
     if text.trim_start().starts_with(BULLETS) {
         return true;
@@ -505,7 +507,34 @@ fn opens_item(prev_line: &Placed, line: &Placed, frame: &Frame) -> bool {
     let lower = one_letter && token.chars().all(char::is_lowercase);
     let letter = (bracketed && (one_letter || is_roman_number(token))) || lower;
     let wrapped = frame.right - prev_line.right <= EDGE_SHARE * frame.body_height;
-    ended && !wrapped && (numeral || letter)
+    ended && (!wrapped || follows_marker(&first.text, text)) && (numeral || letter)
+}
+
+/// Whether `text` opens with the marker that comes right after the one `first` opens with: the
+/// same style (`(c)`, `3)`, `b.`), and the next number, the next letter of the same case, or the
+/// next roman numeral. A marker both a letter and a numeral (`(i)`) is the successor on either
+/// reading: `(i)` is followed by `(ii)` as a numeral and by `(j)` as a letter.
+fn follows_marker(first: &str, text: &str) -> bool {
+    let (Some(a), Some(b)) = (marker_token(first), marker_token(text)) else { return false };
+    let style = |t: &str| {
+        let token = t.split_whitespace().next().unwrap_or_default();
+        (token.starts_with('('), token.ends_with(')'), token.ends_with('.'))
+    };
+    if style(first) != style(text) {
+        return false;
+    }
+    if let (Ok(x), Ok(y)) = (a.parse::<u32>(), b.parse::<u32>()) {
+        return x.checked_add(1) == Some(y);
+    }
+    if a.chars().all(char::is_lowercase) != b.chars().all(char::is_lowercase) {
+        return false;
+    }
+    let letters = match (a.chars().next(), b.chars().next()) {
+        (Some(x), Some(y)) if a.chars().count() == 1 && b.chars().count() == 1 && x.is_alphabetic() => char::from_u32(x as u32 + 1) == Some(y),
+        _ => false,
+    };
+    let numeral = |t: &str| (1..=999).find(|n| to_roman(*n) == t.to_ascii_uppercase());
+    letters || numeral(a).zip(numeral(b)).is_some_and(|(x, y)| x + 1 == y)
 }
 
 /// Whether `word` is an abbreviation with its full stop that names the number written after it
@@ -540,7 +569,7 @@ fn continues(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> boo
             !frame.short(prev)
                 && close(prev, line, frame)
                 && !opens_paragraph(prev, line, frame)
-                && !opens_item(prev, line, frame)
+                && !opens_item(first, prev, line, frame)
                 && !returns_to_hang(first, prev, line, frame)
         }
         // A heading that wrapped leaves its last word alone on a line, which is no heading by
@@ -1057,6 +1086,41 @@ mod tests {
             assert_eq!(before(true), wrapped, "{end} / {next}: runs to the edge");
             assert_eq!(before(false), partway, "{end} / {next}: stops partway");
         }
+    }
+
+    /// A line at the column's edge ends its item when the next line opens with the marker that follows
+    /// the one its paragraph opened with: an item can fill its last line or overrun it. Where the
+    /// paragraph opened with ordinary words, or the marker is not the successor, it wrapped.
+    #[test]
+    fn the_next_marker_after_an_item_at_the_edge_opens_an_item() {
+        let rows = |first: &str, next: &str, over: f32| {
+            let right = right_edge(&wide_lines(0.0)[0]);
+            let mut rows = wide_lines(164.0);
+            // An item that stops 60 short of the edge (against 6, EDGE_SHARE * BODY, and past 0.75 of the
+            // column), which ends the paragraph the lines above make; then an item that runs to the edge.
+            rows.push(fitted("of the motion and asks the court;", LEFT, right - 60.0, 200.0));
+            rows.push(fitted(first, LEFT, right + over, 218.0));
+            rows.push(words_at(next, LEFT, 236.0, BODY));
+            synthesize(&[region(RegionKind::Text, 0, rows)]).len()
+        };
+        let item = |marker: &str| format!("{marker} of the motion and asks the court;");
+        // Two paragraphs when the next line is no successor (the lines above; the item and the line that
+        // wrapped into it), three when it opens the next item.
+        for (marker, next, successor) in [
+            ("(c)", "(d) of the motion", "(x) of the motion"),
+            ("(iv)", "(v) of the motion", "(vi) of the motion"),
+            ("2.", "3.", "7."),
+            ("3)", "4) of the motion", "6) of the motion"),
+            ("b.", "c.", "d."),
+        ] {
+            // The item runs to the edge, or 4 past it (a list with an indent of its own).
+            for over in [0.0, 4.0] {
+                assert_eq!(rows(&item(marker), next, over), 3, "{marker} then {next}, over {over}");
+                assert_eq!(rows(&item(marker), successor, over), 2, "{marker} then {successor}, over {over}");
+            }
+        }
+        // A paragraph that opened with ordinary words has no list to continue: one paragraph.
+        assert_eq!(rows("of the motion and asks the court;", "(2) of the motion", 0.0), 1);
     }
 
     /// A sentence that wrapped so a line opens with the word `Exhibit` and a letter is a line of
