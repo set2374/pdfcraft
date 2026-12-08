@@ -612,3 +612,16 @@ Root-Cause Review:
 - Fix strategy: follow the baseline, comparing each word with the one before it.
 - Regression test: the test above.
 - Blast radius: a row is now broken where a word leaves the baseline of the word before it, not of the first; a very curved baseline is followed whole. Not run here: no Rust build on this Mac.
+
+## An exhibit label is the line, not its first word: `crates/ocr/src/page_layout.rs` (is_exhibit_label)
+
+Root-Cause Review:
+- Symptom: a sentence that wrapped so one of its lines opens with the word and a letter or number of an exhibit was cut out of its paragraph twice, once before the line and once after it (two extra paragraphs for one letter), in a memo of a text PDF.
+- Reproduction: synthesis.rs `a_wrapped_line_opening_with_an_exhibit_letter_stays_in_its_paragraph` (four lines, the second opening with the word, a letter and a full stop, then more sentence), and page_layout.rs `an_exhibit_label_is_the_line_and_a_sentence_opening_with_the_word_is_not`.
+- Source: crates/ocr/src/page_layout.rs, `is_exhibit_label`: true for any line that starts with the word and then a digit or a lone capital, whatever follows. Its two callers, `classify` (region kind) and synthesis.rs `role_of` (line role), take the answer as it stands.
+- Root cause: the definition of a label was taken from the head of the line. A label is the whole line (the word and its number or letter, alone or before a dash or colon and a title); a line where more sentence follows the letter is prose. `continues` never continues into or out of `Role::Exhibit`, so a wrongly typed prose line was cut at both ends.
+- Evidence: geometry and counts only: one paragraph of four full lines became three paragraphs (the lines above, the one line, the lines below); the line's box lies in the column's edges, at the page's pitch, and ends at the right margin, so no geometry set it apart.
+- Scope: every line that opens with the word and a letter or digit and continues as a sentence, in a text region or in the first line of a region (`classify`); labels alone on a line, and labels before a dash or colon and a title, are unchanged.
+- Fix strategy: fix the definition where both callers read it: the text after the number or letter must be empty (or marks only) or begin with a dash or colon.
+- Regression test: the two tests above: labels `EXHIBIT A`, `Exhibit 3`, `Exhibit 12`, `Exhibit C – Lease`, `Exhibit 7A` stay labels; sentence openings with a full stop, a comma or a verb after the letter, and `Exhibits`, are prose.
+- Blast radius: the exhibit label region and role on scanned and text pages; a cover line written `Exhibit A (continued)` is no longer a label, which reads as a sentence line. Not run here: no Rust build on this Mac.

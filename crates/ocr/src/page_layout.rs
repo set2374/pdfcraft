@@ -369,8 +369,10 @@ fn running_text(lines: &[Line]) -> String {
     out
 }
 
-/// Whether the line is an exhibit label — `Exhibit A`, `EXHIBIT 12` — and not a sentence that
-/// happens to start with the word.
+/// Whether the line is an exhibit label — `Exhibit A`, `EXHIBIT 12`, `Exhibit C – Lease` — and not
+/// a sentence that happens to start with the word. A label is the line: the word and its number or
+/// letter, then nothing, or a dash or colon and a title. A line where more of a sentence follows the
+/// letter (`Exhibit B. The ...`) is prose that wrapped there, however it begins.
 pub(crate) fn is_exhibit_label(text: &str) -> bool {
     let Some(head) = text.get(..7) else { return false };
     if !head.eq_ignore_ascii_case("exhibit") {
@@ -378,11 +380,18 @@ pub(crate) fn is_exhibit_label(text: &str) -> bool {
     }
     let rest = text.get(7..).unwrap_or_default().trim_start();
     let mut chars = rest.chars();
-    match chars.next() {
-        Some(c) if c.is_ascii_digit() => true,
-        Some(c) if c.is_ascii_uppercase() => chars.next().is_none_or(|n| !n.is_alphanumeric()),
-        _ => false,
-    }
+    let token = match chars.next() {
+        Some(c) if c.is_ascii_digit() => rest.chars().take_while(|c| c.is_alphanumeric()).count(),
+        Some(c) if c.is_ascii_uppercase() => {
+            if chars.next().is_some_and(char::is_alphanumeric) {
+                return false;
+            }
+            1
+        }
+        _ => return false,
+    };
+    let after = rest.get(token..).unwrap_or_default().trim_start();
+    after.starts_with(['-', '\u{2013}', '\u{2014}', ':']) || !after.chars().any(char::is_alphanumeric)
 }
 
 /// Whether the line holds a signature marker: what a signature block, an affidavit or a
@@ -569,6 +578,35 @@ mod tests {
         page.words.extend(words_at("Page 4 of 12", 100.0, 770.0, 10.0));
         let first = analyze_page(&page.words, page.size, None);
         assert_eq!(kinds(&first), vec![RegionKind::Exhibit, RegionKind::Footer]);
+    }
+
+    /// An exhibit label is the whole line: a cover or tab says the word and its number or letter,
+    /// alone or before a dash or colon and a title. A sentence that wrapped so its line opens with
+    /// the word, whatever follows the letter, is prose.
+    #[test]
+    fn an_exhibit_label_is_the_line_and_a_sentence_opening_with_the_word_is_not() {
+        for label in [
+            "EXHIBIT A",
+            "Exhibit 3",
+            "Exhibit 12",
+            "Exhibit C \u{2013} Lease",
+            "Exhibit D - Schedule",
+            "EXHIBIT E: Notice",
+            "Exhibit 7A",
+            "Exhibit A.",
+        ] {
+            assert!(is_exhibit_label(label), "{label}");
+        }
+        for prose in [
+            "Exhibit B. The party pleads it",
+            "Exhibit 4 shows the amount",
+            "Exhibit A, which is annexed",
+            "Exhibit",
+            "Exhibits A and B",
+            "Exhibit Ab",
+        ] {
+            assert!(!is_exhibit_label(prose), "{prose}");
+        }
     }
 
     /// A plain heading at the top of the page is body text: a caption block names a court or a

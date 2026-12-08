@@ -933,6 +933,31 @@ mod tests {
         assert_eq!(after("thirty", "\u{F0B7}"), 2);
     }
 
+    /// A sentence that wrapped so a line opens with the word `Exhibit` and a letter is a line of
+    /// its paragraph, not an exhibit label that cuts it before and after; a line that is only the
+    /// label still is one.
+    #[test]
+    fn a_wrapped_line_opening_with_an_exhibit_letter_stays_in_its_paragraph() {
+        let wrapped = synthesize(&[region(
+            RegionKind::Text,
+            0,
+            vec![
+                words_at(BODY_LINE, LEFT, 200.0, BODY),
+                words_at("Exhibit B. The pleading submits this memorandum of law in the", LEFT, 218.0, BODY),
+                words_at(BODY_LINE, LEFT, 236.0, BODY),
+                words_at("of the motion and asks the Court to grant it.", LEFT, 254.0, BODY),
+            ],
+        )]);
+        assert_eq!(wrapped.len(), 1, "{wrapped:?}");
+        assert_eq!(wrapped[0].kind, ParagraphKind::Body, "{wrapped:?}");
+        for label in ["EXHIBIT A", "Exhibit 3", "Exhibit C \u{2013} Lease"] {
+            let paragraphs =
+                synthesize(&[region(RegionKind::Text, 0, vec![words_at(BODY_LINE, LEFT, 200.0, BODY), words_at(label, LEFT, 218.0, BODY)])]);
+            assert_eq!(paragraphs.len(), 2, "{label}: {paragraphs:?}");
+            assert_eq!(paragraphs[1].kind, ParagraphKind::Exhibit, "{label}: {paragraphs:?}");
+        }
+    }
+
     /// Two lines on one baseline, a gutter apart (a party line and a title in a caption's two
     /// columns), are not one paragraph, though their boxes touch.
     #[test]
