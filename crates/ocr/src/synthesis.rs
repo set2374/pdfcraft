@@ -202,6 +202,12 @@ struct Placed {
     /// the line is set at an indent with a block of lines, not alone in the middle. Known only
     /// once the lines it stands among are (see [`mark_shared_edges`]); false until then.
     at_neighbour_edge: bool,
+    /// Whether every word of the line that has a letter or a digit is set in bold, and at least
+    /// one does. A mark or a rule typed on the line (`____`) says nothing of the weight it is set
+    /// in, so it is left out. Always `false` for a recognised page, whose words have no face.
+    all_bold: bool,
+    /// Whether any word of the line that has a letter or a digit is set in bold.
+    any_bold: bool,
 }
 
 impl Placed {
@@ -212,8 +218,18 @@ impl Placed {
         if text.trim().is_empty() {
             return None;
         }
-        let mut placed =
-            Placed { text, left: f32::INFINITY, top: f32::INFINITY, right: f32::NEG_INFINITY, bottom: f32::NEG_INFINITY, at_neighbour_edge: false };
+        let lettered = || line.words.iter().filter(|word| word.text.chars().any(char::is_alphanumeric));
+        let (all_bold, any_bold) = (lettered().count() > 0 && lettered().all(|word| word.bold), lettered().any(|word| word.bold));
+        let mut placed = Placed {
+            text,
+            left: f32::INFINITY,
+            top: f32::INFINITY,
+            right: f32::NEG_INFINITY,
+            bottom: f32::NEG_INFINITY,
+            at_neighbour_edge: false,
+            all_bold,
+            any_bold,
+        };
         for word in &line.words {
             let [left, top, right, bottom] = word.rect;
             if ![left, top, right, bottom].iter().all(|value| value.is_finite()) {
@@ -504,6 +520,12 @@ fn returns_to_hang(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) 
 
 /// Whether `line` continues the paragraph `prev` belongs to.
 fn continues(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> bool {
+    // A paragraph does not change from a line set wholly in bold to one with no bold in it at a
+    // line break: the bold line is a heading and the line under it opens the text it heads, however
+    // near it stands, however little it is indented, and however far the heading runs.
+    if prev.all_bold && !line.any_bold {
+        return false;
+    }
     match (role_of(prev, frame), role_of(line, frame)) {
         (Role::Numbered(_) | Role::Plain, Role::Plain) => {
             !frame.short(prev)
@@ -1015,6 +1037,37 @@ mod tests {
             assert_eq!(paragraphs.len(), 2, "{label}: {paragraphs:?}");
             assert_eq!(paragraphs[1].kind, ParagraphKind::Exhibit, "{label}: {paragraphs:?}");
         }
+    }
+
+    /// `words` with the first `count` of them set in bold.
+    fn bold(words: Vec<Word>, count: usize) -> Vec<Word> {
+        words.into_iter().enumerate().map(|(at, word)| word.with_bold(at < count)).collect()
+    }
+
+    /// A paragraph does not change from a line wholly in bold to one with no bold in it: a bold line
+    /// that runs to the margin over a body line at a small indent, a line pitch below, is two
+    /// paragraphs, where the same lines in one weight are one. A bold phrase that runs into regular
+    /// words on its line is a lead-in, and a heading of two bold lines is one heading.
+    #[test]
+    fn a_paragraph_does_not_change_from_wholly_bold_to_regular() {
+        let lines = |rows: Vec<Vec<Word>>| synthesize(&[region(RegionKind::Text, 0, rows)]);
+        // The heading stands a little in from the body's first line, which stands in from the margin
+        // its last line returns to, so no geometry of these lines ends a paragraph.
+        let heading = |top: f32| words_at(BODY_LINE, LEFT + 10.0, top, BODY);
+        let body = |top: f32| words_at(BODY_LINE, LEFT + 20.0, top, BODY);
+        let last = |top: f32| words_at("of the motion.", LEFT, top, BODY);
+        assert_eq!(lines(vec![heading(200.0), body(228.0), last(256.0)]).len(), 1, "no weight: the geometry joins them");
+        let paragraphs = lines(vec![bold(heading(200.0), usize::MAX), body(228.0), last(256.0)]);
+        assert_eq!(paragraphs.len(), 2, "{paragraphs:?}");
+        // A bold lead-in on the line is no bold line.
+        assert_eq!(lines(vec![bold(heading(200.0), 3), body(228.0), last(256.0)]).len(), 1);
+        // A rule typed after a bold heading takes no weight of its own.
+        let mut ruled = bold(words_at("Heading of the point", LEFT + 10.0, 200.0, BODY), usize::MAX);
+        ruled.push(Word::new("________", [LEFT + 310.0, 200.0, right_edge(&heading(0.0)), 212.0], "text"));
+        assert_eq!(lines(vec![ruled, body(228.0), last(256.0)]).len(), 2);
+        // A heading of two bold lines is one paragraph, the body under it another.
+        let two = lines(vec![bold(heading(200.0), usize::MAX), bold(heading(228.0), usize::MAX), body(256.0), last(284.0)]);
+        assert_eq!(two.len(), 2, "{two:?}");
     }
 
     /// Two lines on one baseline, a gutter apart (a party line and a title in a caption's two

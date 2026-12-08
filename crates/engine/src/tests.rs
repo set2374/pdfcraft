@@ -16427,6 +16427,60 @@ fn a_baseline_that_drifts_along_a_line_does_not_cut_the_line() {
     assert_eq!(texts.len(), 1, "{texts:?}");
 }
 
+/// The Word paragraphs of a one-page text PDF of `lines` (set in Courier, then Courier-Bold), with
+/// the paragraphs' text trimmed and the empty ones left out.
+fn courier_paragraph_texts(lines: &[(String, usize, f64, f64, f64)]) -> Vec<String> {
+    let mut s = Session::new();
+    let id = s.open("weight.pdf", None, Arc::new(fonts_pdf(&["Courier", "Courier-Bold"], lines)), None).unwrap();
+    let xml = docx_part(&s.get(id).unwrap().export_office(compare::OfficeFormat::Docx), "word/document.xml");
+    docx_paragraphs(&xml).into_iter().map(|(_, text, _)| text.trim().to_string()).filter(|t| !t.is_empty()).collect()
+}
+
+/// A paragraph does not change from a line wholly in bold to one wholly in regular weight: a bold
+/// heading of one line, running nearly to the right margin, over a body line at a small indent and a
+/// double-spaced pitch is two paragraphs, though no geometry of the lines says so; a heading of two
+/// bold lines is one heading over its body.
+#[test]
+fn a_bold_heading_and_the_regular_text_under_it_are_two_paragraphs() {
+    let before =
+        [(invented_words(65, 0), 0, 12.0, 72.0, 150.0), (invented_words(65, 1), 0, 12.0, 72.0, 178.0), (invented_words(20, 2), 0, 12.0, 72.0, 206.0)];
+    let body = |top: f64| {
+        [
+            (invented_words(60, 4), 0, 12.0, 108.0, top),
+            (invented_words(65, 5), 0, 12.0, 72.0, top + 28.0),
+            (invented_words(20, 6), 0, 12.0, 72.0, top + 56.0),
+        ]
+    };
+    let joined = |rows: &[(String, usize, f64, f64, f64)]| rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>().join(" ");
+    let mut one = before.to_vec();
+    let heading = (invented_words(61, 3), 1, 12.0, 90.0, 262.0);
+    one.push(heading.clone());
+    one.extend(body(290.0));
+    assert_eq!(courier_paragraph_texts(&one), vec![joined(&before), heading.0.clone(), joined(&body(290.0))]);
+    // A heading of two bold lines is one paragraph, and the body under it another.
+    let mut two = before.to_vec();
+    let (first, second) = ((invented_words(61, 3), 1, 12.0, 90.0, 262.0), (invented_words(55, 7), 1, 12.0, 90.0, 290.0));
+    two.extend([first.clone(), second.clone()]);
+    two.extend(body(318.0));
+    assert_eq!(courier_paragraph_texts(&two), vec![joined(&before), joined(&[first, second]), joined(&body(318.0))]);
+}
+
+/// A bold phrase that runs into regular words on the same line is a lead-in to its paragraph, not a
+/// bold line: the paragraph is one.
+#[test]
+fn a_bold_lead_in_on_the_first_line_is_one_paragraph() {
+    let lead = invented_words(19, 0) + " ";
+    let rest = invented_words(45, 1);
+    assert_eq!(lead.len() + rest.len(), 65);
+    let lines = [
+        (lead.clone(), 1, 12.0, 72.0, 150.0),
+        (rest.clone(), 0, 12.0, 72.0 + 7.2 * lead.len() as f64, 150.0),
+        (invented_words(65, 2), 0, 12.0, 72.0, 178.0),
+        (invented_words(20, 3), 0, 12.0, 72.0, 206.0),
+    ];
+    assert_eq!(courier_paragraph_texts(&lines).len(), 1, "{:?}", courier_paragraph_texts(&lines));
+}
+
 /// A paragraph whose style changes inside it (an italic phrase in the middle line of three) is one
 /// Word paragraph of several runs, each in its own style, however the producer cut its text
 /// objects and however the wrapped lines start against the ones above.

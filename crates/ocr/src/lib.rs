@@ -164,11 +164,20 @@ pub struct Word {
     /// Which engine read this word: the recogniser's [`Recognizer::id`], or `"ROVER"` when two
     /// engines were merged and the surviving text is the merged choice.
     pub source: String,
+    /// Whether the word is set in a bold face, when the source knows its face (a text layer does;
+    /// a recogniser reading pixels does not, and leaves it `false`).
+    pub bold: bool,
 }
 
 impl Word {
     pub fn new(text: impl Into<String>, rect: [f32; 4], source: &str) -> Word {
-        Word { text: text.into(), rect, confidence: None, source: source.into() }
+        Word { text: text.into(), rect, confidence: None, source: source.into(), bold: false }
+    }
+
+    /// Set whether the word is in a bold face (builder style).
+    pub fn with_bold(mut self, bold: bool) -> Word {
+        self.bold = bold;
+        self
     }
 
     /// Set the confidence (builder style), clamped to the documented 0–100 scale (a negative

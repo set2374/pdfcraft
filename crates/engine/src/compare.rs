@@ -232,6 +232,9 @@ struct Piece {
     rect: [f64; 4],
     /// Whether the source had a space just before and just after `text`, which leaves them out.
     spaced: [bool; 2],
+    /// Whether the text is set in a bold face; `false` where the source has no face to say (a
+    /// recognised page).
+    bold: bool,
 }
 
 /// Whether the synthesizer can read `piece`: it has text, in a box that is a box.
@@ -270,6 +273,7 @@ fn read_pieces(pieces: &[Piece], info: &pdfcraft_render::PageInfo, visible_rect:
             // one before it and none was close to it, so each line was a paragraph.
             let r = visible_rect(p.rect);
             Word::new(p.text.clone(), [r[0] as f32, (page_height - r[3]) as f32, r[2] as f32, (page_height - r[1]) as f32], "text layer")
+                .with_bold(p.bold)
         })
         .collect();
     let mut reading = Reading { page_height, paragraphs: Vec::new(), placed: vec![None; pieces.len()] };
@@ -409,7 +413,7 @@ fn synthesized_page(
     visible_rect: &dyn Fn([f64; 4]) -> [f64; 4],
     unit: f64,
 ) -> Vec<pdfcraft_export::Block> {
-    let pieces: Vec<Piece> = blocks.iter().map(|b| Piece { text: b.text.clone(), rect: b.rect, spaced: [false; 2] }).collect();
+    let pieces: Vec<Piece> = blocks.iter().map(|b| Piece { text: b.text.clone(), rect: b.rect, spaced: [false; 2], bold: false }).collect();
     let reading = read_pieces(&pieces, info, visible_rect);
     let page_height = reading.page_height;
     let mut sizes: Vec<f64> = blocks.iter().zip(&pieces).filter(|(_, p)| usable(p)).map(|(b, _)| b.size * unit).collect();
@@ -453,6 +457,7 @@ const HEADING_SCALE: f64 = 1.2;
 /// A text block's visual rows as (text, box): the block's own rows where it knows their boxes, and
 /// the block as one row where it does not.
 fn rows_of(b: &pdfcraft_edit::TextBlock) -> Vec<Piece> {
+    let bold = b.bold || weight_and_slant(&b.base_font).0;
     let texts: Vec<&str> = b.editor_text.split('\n').collect();
     if b.row_rects.len() > 1 && texts.len() == b.row_rects.len() {
         texts
@@ -462,10 +467,11 @@ fn rows_of(b: &pdfcraft_edit::TextBlock) -> Vec<Piece> {
                 text: text.trim().to_string(),
                 rect: *rect,
                 spaced: [text.starts_with(char::is_whitespace), text.ends_with(char::is_whitespace)],
+                bold,
             })
             .collect()
     } else {
-        vec![Piece { text: b.text.clone(), rect: b.rect, spaced: [false; 2] }]
+        vec![Piece { text: b.text.clone(), rect: b.rect, spaced: [false; 2], bold }]
     }
 }
 
