@@ -448,11 +448,24 @@ fn opens_item(prev: &str, text: &str) -> bool {
     ended && (numeral || letter)
 }
 
+/// Whether `line` returns to the left edge of the paragraph's first line after lines that stand
+/// right of it: a hanging item (a marker at the margin, its text and wrapped lines at a tab stop)
+/// is over, and the line at the marker's edge opens the next. A first line indented right of the
+/// lines under it is the other shape, and the line that returns left there is its second line.
+fn returns_to_hang(first: &Placed, prev: &Placed, line: &Placed) -> bool {
+    let indent = PARAGRAPH_INDENT * line.height();
+    prev.left - first.left >= indent && (line.left - first.left).abs() < indent
+}
+
 /// Whether `line` continues the paragraph `prev` belongs to.
-fn continues(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
+fn continues(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> bool {
     match (role_of(prev, frame), role_of(line, frame)) {
         (Role::Numbered(_) | Role::Plain, Role::Plain) => {
-            !frame.short(prev) && close(prev, line, frame) && !opens_paragraph(prev, line, frame) && !opens_item(&prev.text, &line.text)
+            !frame.short(prev)
+                && close(prev, line, frame)
+                && !opens_paragraph(prev, line, frame)
+                && !opens_item(&prev.text, &line.text)
+                && !returns_to_hang(first, prev, line)
         }
         // A heading that wrapped leaves its last word alone on a line, which is no heading by
         // itself (a heading is two words or more).
@@ -628,7 +641,8 @@ impl Builder<'_> {
         let mut start = 0usize;
         for index in 1..lines.len() {
             let (Some(prev), Some(line)) = (lines.get(index - 1), lines.get(index)) else { continue };
-            if !continues(prev, line, self.frame) {
+            let Some(first) = lines.get(start) else { continue };
+            if !continues(first, prev, line, self.frame) {
                 self.run(lines, start, index);
                 start = index;
             }
@@ -924,6 +938,30 @@ mod tests {
             vec![words_at("PARTY NAME GROUP LLC,", LEFT, 200.0, BODY), words_at("NOTICE OF FILING BY", 400.0, 200.0, BODY)],
         )]);
         assert_eq!(paragraphs.len(), 2, "{paragraphs:?}");
+    }
+
+    /// A hanging item (a marker at the margin, its text and wrapped lines at a tab stop) ends where a
+    /// line comes back to the marker's edge, with no punctuation to say so; a first line indented
+    /// right of the lines under it is one paragraph with them.
+    #[test]
+    fn a_line_back_at_the_marker_edge_ends_a_hanging_item() {
+        let hanging = synthesize(&[region(
+            RegionKind::Text,
+            0,
+            vec![
+                words_at("a. first item whose text runs on across the line", LEFT, 200.0, BODY),
+                words_at("   and wraps to the tab stop at the right of it", LEFT + 30.0, 218.0, BODY),
+                words_at("b. second item whose text runs on across the line", LEFT, 236.0, BODY),
+                words_at("   and wraps to the tab stop at the right of it", LEFT + 30.0, 254.0, BODY),
+            ],
+        )]);
+        assert_eq!(hanging.len(), 2, "{hanging:?}");
+        let indented = synthesize(&[region(
+            RegionKind::Text,
+            0,
+            vec![words_at(BODY_LINE, LEFT + 30.0, 200.0, BODY), words_at(BODY_LINE, LEFT, 218.0, BODY), words_at(BODY_LINE, LEFT, 236.0, BODY)],
+        )]);
+        assert_eq!(indented.len(), 1, "{indented:?}");
     }
 
     /// A heading that wraps leaves its last word alone on a line: the word is part of the heading,

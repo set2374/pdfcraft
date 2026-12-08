@@ -502,3 +502,24 @@ Root-Cause Review:
 - Fix strategy: form the lines by the gap rule the layout analysis uses, and make `close` mean what it says (a line spacing below).
 - Regression test: the two tests above; the caption_columns tests, which already give one line per column row, and the existing caption tests are the check.
 - Blast radius: text pages with columns on shared baselines; a scan whose recognised words alternate between columns on one baseline. Not run here: no Rust build on this Mac.
+
+## A line back at a hanging item's marker edge opens the next item: `crates/ocr/src/synthesis.rs` (continues, returns_to_hang)
+
+Native-Code-First Review:
+- Need: a lettered item whose last word carries no punctuation is still ended by the next marker, which stands back at the first line's edge after lines that stood right of it.
+- Search: crates/ocr/src/synthesis.rs (`continues`, `opens_paragraph`, `opens_item`, `PARAGRAPH_INDENT`, `Builder::flowing`, `geometry`), crates/ocr/Cargo.toml (no new dependency).
+- Native option: `opens_paragraph` already reads one left edge (a first-line indent to the right opens a paragraph) and `geometry` already reads a hanging indent (a first line left of the wrapped ones) with `PARAGRAPH_INDENT`.
+- Gap: `continues` sees only the line above, which for a third line is a wrapped line, so the hanging shape (first line at the margin, lines right of it, then a line at the margin) cannot be seen.
+- Decision: extend: `continues` gets the paragraph's first line and `returns_to_hang` compares left edges against it.
+- Duplication check: the same threshold and the same left-edge reading as `opens_paragraph` and `geometry`.
+
+Root-Cause Review:
+- Symptom: item "b." of a hanging lettered list was folded into "a." when "a." ended in a rule number (no punctuation), so the ending test had nothing to read.
+- Reproduction: ocr synthesis `a_line_back_at_the_marker_edge_ends_a_hanging_item` (hanging items with no ending punctuation: two paragraphs; a first line indented right of the lines under it: one).
+- Source: crates/ocr/src/synthesis.rs, `continues`, which decided from the line above and the line itself only.
+- Root cause: the evidence that ends a hanging item is geometric and sits in the paragraph's first line (the margin the next marker returns to), which the line-pair rule never saw; the text-ending rule is a second, weaker sign.
+- Evidence: the affirmation's last page: "a." at 144 with its text at 162, its wrapped line at 162, then "b." back at 144, and likewise "c."; the item's last word is a number.
+- Scope: any hanging paragraph (marker or number at the margin, text and wrapped lines at a tab stop) followed by a line at the margin, with or without punctuation, on scans and text pages; a first-line-indented paragraph (second line left of the first) is not that shape.
+- Fix strategy: pass the first line of the run into `continues` and end the run where a line comes back to its edge after lines at least an indent to the right.
+- Regression test: the ocr test above; the existing wrapped-item and indent tests are the check.
+- Blast radius: paragraphs with a hanging shape; a continuation line at the margin after hanging lines now opens a paragraph. Not run here: no Rust build on this Mac.
