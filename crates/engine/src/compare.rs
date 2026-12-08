@@ -292,13 +292,14 @@ fn read_pieces(pieces: &[Piece], info: &pdfcraft_render::PageInfo, visible_rect:
         }
     }
     // Lines are formed in the ORIGINAL block order (not when layout feels like re-ordering the page).
-    // First the rows: a new one starts when the next word's baseline leaves the current one.
+    // First the rows: a new one starts when the next word's baseline leaves the one before it (a
+    // skewed scan's baseline drifts along a line, a word at a time).
     let centre = |r: [f32; 4]| (r[1] + r[3]) / 2.0;
     let mut rows: Vec<Vec<usize>> = Vec::new();
     for (i, word) in words.iter().enumerate() {
-        let on_row = rows.last().and_then(|row| row.first()).and_then(|first| words.get(*first)).is_some_and(|first| {
+        let on_row = rows.last().and_then(|row| row.last()).and_then(|before| words.get(*before)).is_some_and(|before| {
             let height = (word.rect[3] - word.rect[1]).max(1.0);
-            (centre(word.rect) - centre(first.rect)).abs() <= 0.6 * height
+            (centre(word.rect) - centre(before.rect)).abs() <= 0.6 * height
         });
         match rows.last_mut() {
             Some(row) if on_row => row.push(i),

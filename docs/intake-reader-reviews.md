@@ -591,3 +591,24 @@ Root-Cause Review:
 - Fix strategy: delete the split and the constant; `link_runs` only says how two runs meet.
 - Regression test: the test above, and `a_party_line_and_a_heading_on_one_baseline_are_two_paragraphs`, which now rests on the reader's rule alone.
 - Blast radius: text pages whose stream interleaves two columns row by row and whose gutter is not kept clear by a neighbouring row (not seen on the papers). Not run here: no Rust build on this Mac.
+
+## A row follows the baseline word by word: `crates/engine/src/compare.rs` (read_pieces)
+
+Native-Code-First Review:
+- Need: a skewed page's line is one line, however far its baseline drifts along it.
+- Search: crates/engine/src/compare.rs (`read_pieces`, the row loop), crates/ocr/src/page_layout.rs (`cluster_lines`, `joins_row`, which compare a word with the line's extent), crates/ocr/src/synthesis.rs (`close`), crates/engine/Cargo.toml (no new dependency).
+- Native option: the row test already exists (a word's middle against the line's by 0.6 of its height); only the line it is compared with changes.
+- Gap: the word was compared with the first word of the row, so a baseline that drifts more than 0.6 of a height over the line (a skewed scan, a drift of ten points in a line of nine words) cut the row where the drift passed it.
+- Decision: extend: compare each word with the word before it in the row.
+- Duplication check: one row rule, with one reference.
+
+Root-Cause Review:
+- Symptom: against the round before the line-below rule, four mid-sentence breaks in the 2011 scans ("referred || to", "should not || be made", "upon all papers || and proceedings", "seek to terminate || the Plaintiffs"): the last word or two of a line began the next line's paragraph.
+- Reproduction: engine tests.rs `a_baseline_that_drifts_along_a_line_does_not_cut_the_line` (three lines of words, each its own block, whose baseline drifts 1.1 points a word).
+- Source: crates/engine/src/compare.rs, `read_pieces`: `(centre(word) - centre(first word of the row)).abs() <= 0.6 * height`.
+- Root cause: a baseline is the line a word stands on, and a skewed page's moves along the line, so the first word is no reference for the last: "papers" (middle 335.7) and "and" (middle 338.3) are one baseline, but "and" is 9.3 under the row's first word "the" (middle 329.1), over 0.6 of its 13.8 height; the row was cut there, and "and" began the next row, which is where "proceedings had herein" stands. The line-below rule then found the new row's middle (342.8) only 9.6 under the row above (333.2), under half the page's line height, and cut the paragraph. The rule had always cut the row there; it showed only once the paragraph's lines were tested to be below each other.
+- Evidence: the measured recognised words of the four lines: "referred to" (middle of "to" 593.3 against 585.1 for the first word, 0.6 of 12.0 is 7.2), "should not" (519.95 against 511.35, 0.6 of 14.3 is 8.58 against 8.6), "papers and" and the extents above; each cut at the first word that drifts past the limit.
+- Scope: any page whose baseline drifts along a line by more than 0.6 of a height (scans, skewed or curled; not text pages, whose rows are whole blocks).
+- Fix strategy: follow the baseline, comparing each word with the one before it.
+- Regression test: the test above.
+- Blast radius: a row is now broken where a word leaves the baseline of the word before it, not of the first; a very curved baseline is followed whole. Not run here: no Rust build on this Mac.

@@ -16407,6 +16407,26 @@ fn a_blank_in_a_sentence_is_no_gutter() {
     assert_eq!(texts.len(), 1, "{texts:?}");
 }
 
+/// A skewed page's baseline drifts along a line (about ten points in nine words, more than half a
+/// line height): the line is still one line, and the paragraph of three such lines is one
+/// paragraph. Each word is its own block here, as a recogniser's words are (each its own size).
+#[test]
+fn a_baseline_that_drifts_along_a_line_does_not_cut_the_line() {
+    let words = ["quixvo", "vornes", "teshak", "blamix", "drello", "zufter"];
+    let mut lines = Vec::new();
+    for (row, count) in [9usize, 9, 3].into_iter().enumerate() {
+        for k in 0..count {
+            let size = 12.0 + 0.05 * k as f64;
+            lines.push((words[(row + k) % words.len()].to_string(), 0, size, 72.0 + 50.4 * k as f64, 150.0 + 24.0 * row as f64 + 1.1 * k as f64));
+        }
+    }
+    let mut s = Session::new();
+    let id = s.open("skew.pdf", None, Arc::new(fonts_pdf(&["Courier"], &lines)), None).unwrap();
+    let xml = docx_part(&s.get(id).unwrap().export_office(compare::OfficeFormat::Docx), "word/document.xml");
+    let texts: Vec<String> = docx_paragraphs(&xml).into_iter().map(|(_, text, _)| text).filter(|t| !t.trim().is_empty()).collect();
+    assert_eq!(texts.len(), 1, "{texts:?}");
+}
+
 /// A paragraph whose style changes inside it (an italic phrase in the middle line of three) is one
 /// Word paragraph of several runs, each in its own style, however the producer cut its text
 /// objects and however the wrapped lines start against the ones above.
