@@ -536,3 +536,24 @@ Root-Cause Review:
 - Fix strategy: compare the left edges by `EDGE_SHARE * body_height` both ways: continuation lines right of the first beyond it, the new line back within it.
 - Regression test: the test above.
 - Blast radius: as the previous entry; the smaller threshold ends a paragraph for a hang smaller than a first-line indent as well. Not run here: no Rust build on this Mac.
+
+## A recognised line is below the one above by its middle, not by its box: `crates/ocr/src/synthesis.rs` (close)
+
+Native-Code-First Review:
+- Need: `close`'s test that a line is below the one before it holds for a recognised (scanned) line, whose box is far taller than its text.
+- Search: crates/ocr/src/synthesis.rs (`close`, `Frame::of`, `Frame::body_height`, `Placed::height`), crates/engine/src/compare.rs (`synthesized_page`, `read_pieces`), crates/ocr/Cargo.toml (no new dependency).
+- Native option: `Frame::body_height` is the page's median line height, already what `Frame::enlarged` and the edge tolerance are measured by.
+- Gap: the test took half of the line's own height as the least advance, and a recognised line's own height is not the type size.
+- Decision: extend `close`: the advance is the distance between the two lines' middles, measured against half of `body_height`.
+- Duplication check: no new constant; the page's body line height is the measure its other tests already use.
+
+Root-Cause Review:
+- Symptom: after the line-below rule, two scanned papers of the 2011 set had 25 and 23 more paragraphs, about 16 per paper cut in mid-sentence (the next paragraph starts lower case, the line above does not end).
+- Reproduction: ocr synthesis `a_tall_line_box_under_the_line_above_is_still_the_next_line`; and on the scan itself (one page re-read after recognition) the cut falls at the third line of an item and at lines whose boxes are 25 points high.
+- Source: crates/ocr/src/synthesis.rs, `close`: `line.top - prev.top > 0.5 * height` with `height` the line's own box height.
+- Root cause: the rule compared an advance with a height that, for a recognised line, is the height of its tallest mark; a line of 12.7 points of type had a box 25.0 high (445.8 to 470.8), whose top stands only 10.7 below the line above's top (435.1), against a limit of 12.5, so a line one spacing down (middles 14.4 apart) was taken for one on the same baseline.
+- Evidence: the measured blocks of the re-read page: the third line of an item (top 445.8, height 25.0, under a line whose top is 435.1) and the fourth line of another (top 607.1, height 24.7, under a line at 597.5), both cut; lines with boxes about 12.7 high are not; the same-baseline test case has equal middles.
+- Scope: any recognised line whose box is inflated; text pages, whose boxes are the type's, are unchanged in effect.
+- Fix strategy: measure the advance between the lines' middles, against the page's body line height.
+- Regression test: the ocr test above; the same-baseline caption tests are the check that equal middles still do not continue.
+- Blast radius: scanned pages: a line whose middle is under half a body line height below the one above is on its baseline, otherwise it is the next line. The 2011 scans' rerun is the check. Not run here: no Rust build on this Mac.

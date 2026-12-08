@@ -489,8 +489,11 @@ fn close(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
     let gap = line.top - prev.bottom;
     let at_pitch = frame.pitch > 0.0 && line.top - prev.top <= PITCH_SHARE * frame.pitch;
     // A line under the one before it: two rows on one baseline (a caption's two columns) are no
-    // line spacing apart, however close their boxes.
-    let below = line.top - prev.top > 0.5 * height;
+    // line spacing apart, however close their boxes. Measured between the lines' middles by the
+    // page's body line height: a recognised line's box is as tall as its tallest word's, so its own
+    // height says nothing of how far down it is.
+    let middle = |l: &Placed| (l.top + l.bottom) / 2.0;
+    let below = middle(line) - middle(prev) > 0.5 * frame.body_height;
     height > 0.0 && below && gap >= -height && (gap <= LINE_GAP * height || at_pitch)
 }
 
@@ -966,6 +969,18 @@ mod tests {
             vec![words_at(BODY_LINE, LEFT + 30.0, 200.0, BODY), words_at(BODY_LINE, LEFT, 218.0, BODY), words_at(BODY_LINE, LEFT, 236.0, BODY)],
         )]);
         assert_eq!(indented.len(), 1, "{indented:?}");
+    }
+
+    /// A recognised line's box can be twice as tall as its text (a tall mark in it), which puts its top
+    /// close under the line above; it is still the next line, one line spacing down by its middle.
+    #[test]
+    fn a_tall_line_box_under_the_line_above_is_still_the_next_line() {
+        let paragraphs = synthesize(&[region(
+            RegionKind::Text,
+            0,
+            vec![words_at(BODY_LINE, LEFT, 200.0, BODY), words_at(BODY_LINE, LEFT, 208.0, 26.0), words_at(BODY_LINE, LEFT, 232.0, BODY)],
+        )]);
+        assert_eq!(paragraphs.len(), 1, "{paragraphs:?}");
     }
 
     /// A heading that wraps leaves its last word alone on a line: the word is part of the heading,
