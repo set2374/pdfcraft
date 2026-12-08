@@ -578,3 +578,16 @@ Root-Cause Review:
 - Fix strategy: take the gutter from the neighbouring rows, as the reading order does.
 - Regression test: the tests above.
 - Blast radius: text and scanned pages: rows with a wide gap that a neighbouring row runs across stay one line; a gap with an empty channel on both sides is cut as before. Not run here: no Rust build on this Mac.
+
+## The column split in link_runs is removed: `crates/engine/src/compare.rs` (link_runs)
+
+Root-Cause Review:
+- Symptom: a sentence with a blank filled in on one line, which the reader kept as one line and one paragraph, still came out as two Word paragraphs, the text after the blank apart from the text before it (ordered after the line below it).
+- Reproduction: engine tests.rs `a_blank_in_a_sentence_is_no_gutter` (it failed on the hosted build with the blank's right-hand piece in a paragraph of its own).
+- Source: crates/engine/src/compare.rs, `link_runs`: the split of a paragraph's blocks into columns where two sit more than five sizes apart on one line, added before the reader formed its lines by the gutter rule.
+- Root cause: the same wrong value made at two places: the reader's gutter rule now decides what a gutter is (a channel the neighbouring rows keep clear) and the downstream split took any wide gap for one, so a blank was cut by the older rule after the newer one had kept it whole; the downstream split corrected a grouping that the reader now gets right.
+- Evidence: the failure's paragraphs (the right-hand piece of the blank line standing alone, the line below joined to the blank's left piece); the party line and title case, which the reader's rule now keeps apart by itself.
+- Scope: any run of a paragraph a wide gap from the one before it on one line: blanks, tabs, a date beside a signature.
+- Fix strategy: delete the split and the constant; `link_runs` only says how two runs meet.
+- Regression test: the test above, and `a_party_line_and_a_heading_on_one_baseline_are_two_paragraphs`, which now rests on the reader's rule alone.
+- Blast radius: text pages whose stream interleaves two columns row by row and whose gutter is not kept clear by a neighbouring row (not seen on the papers). Not run here: no Rust build on this Mac.

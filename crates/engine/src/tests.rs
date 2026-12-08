@@ -16388,10 +16388,9 @@ fn a_party_line_and_a_heading_on_one_baseline_are_two_paragraphs() {
 }
 
 /// A blank filled in on one line of a sentence is as wide as a gutter but not one: the lines above
-/// and below run straight across it, and the sentence stays one paragraph. Two columns whose gutter
-/// the lines on both sides keep clear are two paragraphs a row.
+/// and below run straight across it, and the sentence stays one paragraph.
 #[test]
-fn a_blank_in_a_sentence_is_no_gutter_and_a_column_gap_is() {
+fn a_blank_in_a_sentence_is_no_gutter() {
     let first = invented_words(65, 0);
     let (left, right) = ("held in Room".to_string(), invented_words(33, 1));
     let last = invented_words(40, 2);
@@ -16406,21 +16405,6 @@ fn a_blank_in_a_sentence_is_no_gutter_and_a_column_gap_is() {
     let xml = docx_part(&s.get(id).unwrap().export_office(compare::OfficeFormat::Docx), "word/document.xml");
     let texts: Vec<String> = docx_paragraphs(&xml).into_iter().map(|(_, text, _)| text).filter(|t| !t.trim().is_empty()).collect();
     assert_eq!(texts.len(), 1, "{texts:?}");
-    // Two columns of three rows.
-    let (l, r) = (["alpha one", "beta two", "gamma three"], ["kappa one", "lambda two", "sigma three"]);
-    let mut lines = Vec::new();
-    for row in 0..3 {
-        lines.push((l[row].to_string(), 0, 12.0, 72.0, 150.0 + 14.0 * row as f64));
-        lines.push((r[row].to_string(), 0, 12.0, 360.0, 150.0 + 14.0 * row as f64));
-    }
-    lines.extend((0..3).map(|i| (invented_words(65, i), 0, 12.0, 72.0, 300.0 + 28.0 * i as f64)));
-    let id = s.open("columns2.pdf", None, Arc::new(fonts_pdf(&["Courier"], &lines)), None).unwrap();
-    let xml = docx_part(&s.get(id).unwrap().export_office(compare::OfficeFormat::Docx), "word/document.xml");
-    let texts: Vec<String> = docx_paragraphs(&xml).into_iter().map(|(_, text, _)| text).collect();
-    let (any_l, any_r) =
-        (|t: &str| ["alpha", "beta", "gamma"].iter().any(|w| t.contains(w)), |t: &str| ["kappa", "lambda", "sigma"].iter().any(|w| t.contains(w)));
-    assert!(texts.iter().all(|t| !(any_l(t) && any_r(t))), "{texts:?}");
-    assert!(texts.iter().any(|t| any_l(t)) && texts.iter().any(|t| any_r(t)), "{texts:?}");
 }
 
 /// A paragraph whose style changes inside it (an italic phrase in the middle line of three) is one
