@@ -451,10 +451,12 @@ fn opens_item(prev: &str, text: &str) -> bool {
 /// Whether `line` returns to the left edge of the paragraph's first line after lines that stand
 /// right of it: a hanging item (a marker at the margin, its text and wrapped lines at a tab stop)
 /// is over, and the line at the marker's edge opens the next. A first line indented right of the
-/// lines under it is the other shape, and the line that returns left there is its second line.
-fn returns_to_hang(first: &Placed, prev: &Placed, line: &Placed) -> bool {
-    let indent = PARAGRAPH_INDENT * line.height();
-    prev.left - first.left >= indent && (line.left - first.left).abs() < indent
+/// lines under it is the other shape, and the line that returns left there is its second line. The
+/// edges are compared by the tolerance the page's column edges are (`EDGE_SHARE`): a quarter-inch
+/// hang is no more than a paragraph's first-line indent but is well beyond alignment noise.
+fn returns_to_hang(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> bool {
+    let tolerance = EDGE_SHARE * frame.body_height;
+    prev.left - first.left > tolerance && (line.left - first.left).abs() <= tolerance
 }
 
 /// Whether `line` continues the paragraph `prev` belongs to.
@@ -465,7 +467,7 @@ fn continues(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> boo
                 && close(prev, line, frame)
                 && !opens_paragraph(prev, line, frame)
                 && !opens_item(&prev.text, &line.text)
-                && !returns_to_hang(first, prev, line)
+                && !returns_to_hang(first, prev, line, frame)
         }
         // A heading that wrapped leaves its last word alone on a line, which is no heading by
         // itself (a heading is two words or more).
@@ -945,14 +947,16 @@ mod tests {
     /// right of the lines under it is one paragraph with them.
     #[test]
     fn a_line_back_at_the_marker_edge_ends_a_hanging_item() {
+        // A quarter-inch hang (18 points) at 13.3 points a line, as a word processor sets it.
+        let height = 13.3;
         let hanging = synthesize(&[region(
             RegionKind::Text,
             0,
             vec![
-                words_at("a. first item whose text runs on across the line", LEFT, 200.0, BODY),
-                words_at("   and wraps to the tab stop at the right of it", LEFT + 30.0, 218.0, BODY),
-                words_at("b. second item whose text runs on across the line", LEFT, 236.0, BODY),
-                words_at("   and wraps to the tab stop at the right of it", LEFT + 30.0, 254.0, BODY),
+                words_at("a. first item whose text runs on across the line", LEFT, 200.0, height),
+                words_at("and wraps to the tab stop at the right of it", LEFT + 18.0, 218.0, height),
+                words_at("b. second item whose text runs on across the line", LEFT, 236.0, height),
+                words_at("and wraps to the tab stop at the right of it", LEFT + 18.0, 254.0, height),
             ],
         )]);
         assert_eq!(hanging.len(), 2, "{hanging:?}");

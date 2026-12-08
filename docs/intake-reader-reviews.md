@@ -523,3 +523,16 @@ Root-Cause Review:
 - Fix strategy: pass the first line of the run into `continues` and end the run where a line comes back to its edge after lines at least an indent to the right.
 - Regression test: the ocr test above; the existing wrapped-item and indent tests are the check.
 - Blast radius: paragraphs with a hanging shape; a continuation line at the margin after hanging lines now opens a paragraph. Not run here: no Rust build on this Mac.
+
+## The hang is measured by the page's edge tolerance: `crates/ocr/src/synthesis.rs` (returns_to_hang)
+
+Root-Cause Review:
+- Symptom: the previous rule did not fire on the real list: its hang is 18 points at a line 13.3 high, and the threshold it used (a first-line indent, 1.5 line heights, 19.95 points) is larger.
+- Reproduction: ocr synthesis `a_line_back_at_the_marker_edge_ends_a_hanging_item`, now with an 18 point hang at 13.3 points a line (the first form passed at a 30 point hang at 12 points).
+- Source: crates/ocr/src/synthesis.rs, `returns_to_hang`: it asked whether the continuation lines are an indented paragraph's distance right of the first line, which is the question `opens_paragraph` asks of a first line, and not whether they stand at another edge.
+- Root cause: two different questions shared one threshold: "is this line indented like a paragraph's first line" and "do these lines stand at the same left edge"; the page already answers the second by `EDGE_SHARE` times the body line height (the tolerance its column edges are found by), and a quarter-inch hang is well beyond it.
+- Evidence: the measured page (marker column 144, text column 162, lines 13.3 high, tolerance 6.65 points) and `Frame::of`'s use of `EDGE_SHARE`.
+- Scope: any hang larger than alignment noise (half a line height), at any type size; a first line indented right of the lines under it is still not a hang.
+- Fix strategy: compare the left edges by `EDGE_SHARE * body_height` both ways: continuation lines right of the first beyond it, the new line back within it.
+- Regression test: the test above.
+- Blast radius: as the previous entry; the smaller threshold ends a paragraph for a hang smaller than a first-line indent as well. Not run here: no Rust build on this Mac.
