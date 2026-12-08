@@ -458,7 +458,7 @@ pub fn is_item_marker(text: &str) -> bool {
 }
 
 /// Whether `text`, the line after `prev`, opens a list item by a typed marker no sentence starts with: a number (`(3)`,
-/// `3)`, `3.`), or a letter or roman numeral in brackets or before a `)` (`(c)`, `d)`, `(iv)`), and `prev` ends an item (a `;`, `:` or full stop, or `and` or `or`). A
+/// `3)`, `3.`), or a letter or roman numeral in brackets or before a `)` (`(c)`, `d)`, `(iv)`), and `prev` ends an item (a `;`, `:` or full stop that ends a sentence, or `and` or `or`). A
 /// upper case letter before a full stop (`J.`) or a short word (`Dr.`) is the start of a name, not an item.
 fn opens_item(prev: &str, text: &str) -> bool {
     if text.trim_start().starts_with(BULLETS) {
@@ -467,8 +467,11 @@ fn opens_item(prev: &str, text: &str) -> bool {
     // An item opens because the one before it ended: a number in brackets after a word that
     // leaves the sentence open ("thirty (30) days") is the sentence going on.
     let prev = prev.trim_end();
-    let ended = prev.ends_with([';', ':', '.'])
-        || prev.rsplit(char::is_whitespace).next().is_some_and(|w| w.eq_ignore_ascii_case("and") || w.eq_ignore_ascii_case("or"));
+    let last = prev.rsplit(char::is_whitespace).next().unwrap_or_default();
+    let ended = prev.ends_with([';', ':'])
+        || (prev.ends_with('.') && !names_number(last))
+        || last.eq_ignore_ascii_case("and")
+        || last.eq_ignore_ascii_case("or");
     let Some(token) = marker_token(text) else { return false };
     let bracketed = text.split_whitespace().next().is_some_and(|t| t.ends_with(')'));
     let numeral = (1..=3).contains(&token.len()) && token.chars().all(|c| c.is_ascii_digit());
@@ -478,6 +481,14 @@ fn opens_item(prev: &str, text: &str) -> bool {
     let lower = one_letter && token.chars().all(char::is_lowercase);
     let letter = (bracketed && (one_letter || is_roman_number(token))) || lower;
     ended && (numeral || letter)
+}
+
+/// Whether `word` is an abbreviation with its full stop that names the number written after it
+/// (`No.`, `Nos.`, `Vol.`, `p.`, `Art.`): that full stop ends no sentence, and the number that
+/// follows is the one it names, not the next item's marker.
+fn names_number(word: &str) -> bool {
+    const ABBREVIATIONS: [&str; 15] = ["No", "NO", "Nos", "NOS", "Vol", "Vols", "p", "pp", "para", "paras", "Art", "Sec", "Sect", "Ch", "Fig"];
+    word.trim_start_matches(['(', '"', '\u{201C}']).strip_suffix('.').is_some_and(|stem| ABBREVIATIONS.contains(&stem))
 }
 
 /// Whether `line` returns to the left edge of the paragraph's first line after lines that stand
@@ -963,6 +974,22 @@ mod tests {
         assert_eq!(after("filed by;", "J."), 1);
         assert_eq!(after("thirty", "\u{2022}"), 2);
         assert_eq!(after("thirty", "\u{F0B7}"), 2);
+        // A full stop after an abbreviation that names the number after it ends no item: that number
+        // is the one it names, even alone on a line. After a sentence's end it opens the next item.
+        let lone = |end: &str| {
+            synthesize(&[region(
+                RegionKind::Text,
+                0,
+                vec![words_at(&format!("{BODY_LINE} {end}"), LEFT, 200.0, BODY), words_at("2.", LEFT, 218.0, BODY)],
+            )])
+            .len()
+        };
+        for end in ["Action No.", "Index Nos.", "Vol.", "at p.", "at pp.", "para.", "Art.", "(No."] {
+            assert_eq!(lone(end), 1, "{end}");
+        }
+        for end in ["filed.", "denied.", "a motion.", "; and", "filed:"] {
+            assert_eq!(lone(end), 2, "{end}");
+        }
     }
 
     /// A sentence that wrapped so a line opens with the word `Exhibit` and a letter is a line of

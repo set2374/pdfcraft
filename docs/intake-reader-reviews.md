@@ -646,3 +646,24 @@ Root-Cause Review:
 - Fix strategy: put the neighbour evidence where the role is decided: mark each gathered line that shares a left edge with the next line up or down (`close`), and let `title_shaped` refuse such a line.
 - Regression test: the test above, and the two existing tests it must keep passing, `a_centred_title_in_body_size_is_a_centred_heading` and `centred_headings_stand_above_those_at_the_margin`.
 - Blast radius: a centred title of two or more lines whose lines have the same width reads as a block at an indent (capitals aside, such a title is rare); every other centred title is unchanged. Not run here: no Rust build on this Mac.
+
+## A full stop after "No." ends no item: `crates/ocr/src/synthesis.rs` (opens_item)
+
+Native-Code-First Review:
+- Need: to tell a full stop that ends a sentence from one that ends an abbreviation naming the number after it.
+- Search: crates/ocr/src/synthesis.rs (`opens_item`, `marker_token`, `is_item_marker`, `BULLETS`), crates/ocr/src/page_layout.rs (`is_list_item`), crates/ocr/Cargo.toml (no new dependency).
+- Native option: `opens_item` already decides what ends an item and what a marker is; only its idea of an ended item changes.
+- Gap: no function in the crate knows an abbreviation's full stop from a sentence's.
+- Decision: one small private function beside `opens_item`, `names_number`, a fixed list of the abbreviations that take a number (`No.`, `Nos.`, `Vol.`, `p.`, `pp.`, `para.`, `Art.`, `Sec.`, `Ch.`, `Fig.`), read only when the line after is a marker.
+- Duplication check: the other full-stop rule in the crate, `opens_item`'s own initial rule (an upper case letter before a full stop is a name), is about the next line's marker, not the line before; the two do not overlap.
+
+Root-Cause Review:
+- Symptom: the last line of a paragraph, the lone number `2.` at the margin, broke off as a paragraph of its own after a full line that ends `... in Action No.`.
+- Reproduction: synthesis.rs `a_line_led_by_an_item_marker_opens_a_paragraph`, the `lone` cases: a full line ending in an abbreviation, then a line that is only `2.`.
+- Source: crates/ocr/src/synthesis.rs, `opens_item`: `ended` was true for any previous line ending in a full stop, and `2.` is a numeral marker.
+- Root cause: a full stop was taken as the end of a sentence or item wherever it stood. A full stop that ends an abbreviation naming the number after it (`No.`, `Nos.`, `Vol.`, `p.`) ends nothing: the number after it is the one it names.
+- Evidence: geometry and counts only: a line that reaches the column's right edge (not short) at the page's pitch, then a token of two characters at the same left edge (72 to 81 in a column 72 to 540), one paragraph in the source and two in the reading.
+- Scope: any line, whatever its width, ending in one of the listed abbreviations and followed by a line whose first token is a number, bracketed number, or letter marker; a sentence's end (`filed.`) still opens the next item.
+- Fix strategy: fix the idea of an ended item at the source: a full stop ends an item unless the word it ends is one of the abbreviations that name a number.
+- Regression test: `a_line_led_by_an_item_marker_opens_a_paragraph` (extended): eight abbreviation endings give one paragraph; five real ends (`filed.`, `denied.`, `a motion.`, `; and`, `filed:`) give two.
+- Blast radius: a typed list whose item ends in one of those abbreviations (`... see Art.`) followed by the next item's number would read as one paragraph; a list item ends in a sentence in practice. Not run here: no Rust build on this Mac.
