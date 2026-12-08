@@ -518,7 +518,7 @@ Root-Cause Review:
 - Reproduction: ocr synthesis `a_line_back_at_the_marker_edge_ends_a_hanging_item` (hanging items with no ending punctuation: two paragraphs; a first line indented right of the lines under it: one).
 - Source: crates/ocr/src/synthesis.rs, `continues`, which decided from the line above and the line itself only.
 - Root cause: the evidence that ends a hanging item is geometric and sits in the paragraph's first line (the margin the next marker returns to), which the line-pair rule never saw; the text-ending rule is a second, weaker sign.
-- Evidence: the affirmation's last page: "a." at 144 with its text at 162, its wrapped line at 162, then "b." back at 144, and likewise "c."; the item's last word is a number.
+- Evidence: a paper's last page: "a." at 144 with its text at 162, its wrapped line at 162, then "b." back at 144, and likewise "c."; the item's last word is a number.
 - Scope: any hanging paragraph (marker or number at the margin, text and wrapped lines at a tab stop) followed by a line at the margin, with or without punctuation, on scans and text pages; a first-line-indented paragraph (second line left of the first) is not that shape.
 - Fix strategy: pass the first line of the run into `continues` and end the run where a line comes back to its edge after lines at least an indent to the right.
 - Regression test: the ocr test above; the existing wrapped-item and indent tests are the check.
