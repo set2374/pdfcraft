@@ -720,12 +720,11 @@ fn continues(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> boo
     // into. Capitals in a name or a caption are the typeface of the text, so inside a paragraph of
     // body text a line that wrapped into a line of capitals (or out of one) goes on with it, whatever
     // the capitals' own shape. A bold line is a heading by its weight and is left to the rule above.
-    // A line of capitals set from the margin that opens the paragraph is the same text (a name in a
-    // caption, wrapped); one set in the middle is a heading, and a centred line's width says nothing
-    // of whether it wrapped.
+    // A paragraph that opens with a line of capitals is not taken for body text: whether such a line
+    // wrapped is the question of whether the next word would have fitted, which a text row cannot say
+    // (a firm's name above its address is the same shape).
     let heading_like = |role: Role| matches!(role, Role::Heading | Role::Label);
-    let first_role = role_of(first, frame);
-    let body = matches!(first_role, Role::Plain | Role::Numbered(_)) || (heading_like(first_role) && !frame.centred(first));
+    let body = matches!(role_of(first, frame), Role::Plain | Role::Numbered(_));
     if body
         && (heading_like(line_role) || heading_like(prev_role))
         && matches!(line_role, Role::Plain | Role::Heading | Role::Label)
@@ -1514,7 +1513,7 @@ mod tests {
         // the page's column): line 1 ends at 311, 11 short of lines 2 and 3, and none of the three is
         // short. The lines share an edge here, but the measure does not need one.
         let names = [
-            ("NORTHWIND HARBOR VENTURES AND ELM", 211.0),
+            ("NORTHWIND HARBOR a/k/a VENTURES ELM", 211.0),
             ("a/k/a WILLOW BRIDGEWATER COPPER", 220.0),
             ("LANTERN MAPLE RIVER STONE", 222.0),
             ("a/k/a OAK FIELD, INC.,", 150.0),
@@ -1525,7 +1524,7 @@ mod tests {
         assert!(texts[1].starts_with("NORTHWIND") && texts[1].ends_with("INC.,"), "{texts:?}");
         // Lines that share no edge are as much a column: its edge is the text beside it.
         let ragged = [
-            ("NORTHWIND HARBOR VENTURES AND ELM", 215.0),
+            ("NORTHWIND HARBOR a/k/a VENTURES ELM", 215.0),
             ("a/k/a WILLOW BRIDGEWATER", 190.0),
             ("LANTERN MAPLE RIVER STONE", 225.0),
             ("a/k/a OAK", 100.0),
