@@ -596,7 +596,7 @@ fn continues(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> boo
                 && !opens_paragraph(prev, line, frame)
                 && !opens_item(first, prev, line, frame)
                 && !returns_to_hang(first, prev, line, frame)
-                && !left_of_item(first, prev, line, frame)
+                && !left_of_item(first, line, frame)
         }
         // A heading that wrapped leaves its last word alone on a line, which is no heading by
         // itself (a heading is two words or more).
@@ -633,16 +633,14 @@ fn at_right_edge(line: &Placed, frame: &Frame) -> bool {
     frame.right - line.right <= EDGE_SHARE * frame.body_height
 }
 
-/// Whether `line` stands left of the marker that `first` opens with, after a line the writer ended:
-/// a list item's lines stand at its marker or right of it (at its text), none left of it, so the
-/// line is not the item's. A line of a paragraph without a marker may stand left of its first line
-/// (that is its wrap), and an item's first line that wraps is judged by where its line ends: a line
-/// at the column's edge, or one that ends no sentence, may be wrapped into the margin as a numbered
-/// paragraph with an indented first line is, so only a line that ended on a sentence mark short of
-/// the edge counts.
-fn left_of_item(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> bool {
+/// Whether `line` stands left of the marker that `first` opens with, and not at the column's left
+/// edge either: a marker-led paragraph's lines stand at its text's edge (hanging), at its marker's
+/// edge, or back at the column's left edge (a numbered paragraph set with its marker at a first-line
+/// indent), and none stands left of the marker anywhere else. A line that does is not the item's.
+fn left_of_item(first: &Placed, line: &Placed, frame: &Frame) -> bool {
     let item = matches!(role_of(first, frame), Role::Numbered(_)) || marker_led(&first.text);
-    item && first.left - line.left > EDGE_SHARE * frame.body_height && ends_sentence(&prev.text) && !at_right_edge(prev, frame)
+    let tolerance = EDGE_SHARE * frame.body_height;
+    item && first.left - line.left > tolerance && (line.left - frame.left).abs() > tolerance
 }
 
 /// Whether `text` ends on a mark that closes a sentence or an item.
@@ -1291,23 +1289,34 @@ mod tests {
         assert_eq!(synthesize(&[region(RegionKind::Text, 0, rows)]).len(), 3);
     }
 
-    /// A line that stands left of a list item's marker, after an item line that ended a sentence short
-    /// of the edge, is not the item's: an item's lines stand at its marker or right of it. A paragraph
-    /// with no marker, indented on its first line, takes a next line at the margin as its own.
+    /// A marker-led paragraph's lines stand at its text, at its marker or back at the column's left
+    /// edge; a line left of the marker anywhere else is not the item's. A numbered paragraph with its
+    /// marker at a first-line indent and its wrapped lines at the margin is one paragraph, whatever
+    /// its wrapped lines end in.
     #[test]
-    fn a_line_left_of_a_single_line_items_marker_is_not_the_items() {
+    fn a_line_left_of_an_items_marker_and_off_the_margin_is_not_the_items() {
         let right = right_edge(&words_at(BODY_LINE, LEFT, 0.0, BODY));
         let above = || vec![words_at(BODY_LINE, LEFT, 164.0, BODY), words_at("of the motion", LEFT, 182.0, BODY)];
-        // The first line stops 30 short of the edge (against 6) and past SHORT_LINE of the column.
-        let after = |first: &str| {
-            let mut rows = above();
-            rows.extend([fitted(first, LEFT + 36.0, right - 30.0, 200.0), words_at("I submit the motion and the court", LEFT, 218.0, BODY)]);
-            synthesize(&[region(RegionKind::Text, 0, rows)]).len()
+        let text = "of the motion and asks the court to grant it.";
+        let count = |rows: Vec<Vec<Word>>| {
+            let mut all = above();
+            all.extend(rows);
+            synthesize(&[region(RegionKind::Text, 0, all)]).len()
         };
-        assert_eq!(after("d. of the motion and asks the court to grant it."), 3);
-        assert_eq!(after("of the motion and asks the court to grant it."), 2);
-        // An item's first line that ends no sentence is the start of a wrapped paragraph.
-        assert_eq!(after("d. of the motion and asks the court to grant it and"), 2);
+        // A single-line item at 72 in from the margin, then a line at 36 in: neither the margin, the
+        // marker nor the text.
+        let item = |marker: &str| fitted(&format!("{marker} {text}"), LEFT + 72.0, right - 30.0, 200.0);
+        let next = || words_at("I submit the motion and the court", LEFT + 36.0, 218.0, BODY);
+        assert_eq!(count(vec![item("d."), next()]), 3);
+        assert_eq!(count(vec![item(""), next()]), 2, "no marker: the wrap of an indented first line");
+        // The marker at a first-line indent, the wrapped lines at the margin, one of them ending a
+        // sentence 10 short of the edge (past the edge tolerance of 6).
+        let numbered = vec![
+            fitted(&format!("d. {text}"), LEFT + 36.0, right, 200.0),
+            fitted(text, LEFT, right - 10.0, 218.0),
+            words_at("of the motion", LEFT, 236.0, BODY),
+        ];
+        assert_eq!(count(numbered), 2);
     }
 
     /// A sentence that wrapped so a line opens with the word `Exhibit` and a letter is a line of
