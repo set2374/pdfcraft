@@ -30,7 +30,7 @@
 //! across a document passes the document's regions in order, so the letters run on.
 
 use crate::Line;
-use crate::page_layout::{Region, RegionKind, is_exhibit_label, is_list_item, is_signature_line};
+use crate::page_layout::{COLUMN_OVERLAP, Region, RegionKind, is_exhibit_label, is_list_item, is_signature_line};
 
 /// The decimal numbering definition a [`ParagraphKind::Numbered`] item uses: arabic numerals
 /// (1, 2, 3 …), which is how legal documents number their paragraphs.
@@ -164,6 +164,7 @@ pub fn synthesize_with_lines(regions: &[Region]) -> Vec<(Paragraph, crate::page_
             if !pending.is_empty() {
                 builder.rect = pending_rect.take().unwrap_or(region.rect);
                 mark_blank_lines(&mut pending, &frame);
+                mark_columns(&mut pending, &frame);
                 mark_shared_edges(&mut pending, &frame);
                 builder.flowing(&pending);
                 pending.clear();
@@ -183,6 +184,7 @@ pub fn synthesize_with_lines(regions: &[Region]) -> Vec<(Paragraph, crate::page_
             builder.rect = rect;
         }
         mark_blank_lines(&mut pending, &frame);
+        mark_columns(&mut pending, &frame);
         mark_shared_edges(&mut pending, &frame);
         builder.flowing(&pending);
     }
@@ -214,6 +216,12 @@ struct Placed {
     /// them stand from each other: space was left there (a blank line, space after a paragraph).
     /// Known only once the lines it stands among are (see [`mark_blank_lines`]); false until then.
     blank_above: bool,
+    /// The right edge of the column the line is set in, when it is one of three lines or more
+    /// stacked at a line spacing that overlap each other horizontally and two of them share an edge
+    /// (a table cell, a block set in from the page's column). Known only once the lines it stands
+    /// among are (see [`mark_columns`]); `None` until then, and for a line alone or in a ragged
+    /// block, which are judged against the page's column.
+    column_right: Option<f32>,
 }
 
 impl Placed {
@@ -236,6 +244,7 @@ impl Placed {
             all_bold,
             any_bold,
             blank_above: false,
+            column_right: None,
         };
         for word in &line.words {
             let [left, top, right, bottom] = word.rect;
@@ -254,8 +263,81 @@ impl Placed {
         self.bottom - self.top
     }
 
+    /// Whether the line reaches the right edge of the column it is set in (see [`mark_columns`]),
+    /// within `tolerance`.
+    fn reaches_column_edge(&self, tolerance: f32) -> bool {
+        self.column_right.is_some_and(|edge| self.right >= edge - tolerance)
+    }
+
     fn centre(&self) -> f32 {
         (self.left + self.right) / 2.0
+    }
+}
+
+/// The most lines [`mark_columns`] compares with each other, two at a time.
+const MAX_COLUMN_LINES: usize = 2000;
+
+/// Marks the right edge of the column each line is set in. A table cell or a block set in from the
+/// page's column has an edge of its own, which the page's column (`Frame`) does not say: every line
+/// of a cell's wrapped name is short of it. The lines of one column are the lines stacked at a line
+/// spacing (a step to the nearest line below, within `PITCH_SHARE` times the page's pitch, or the
+/// gap `close` takes for a line spacing where the pitch is unknown) that overlap each other
+/// horizontally (`COLUMN_OVERLAP`, as page layout's blocks do), so a blank line ends the stack and
+/// two columns side by side, on one baseline or not, are two. The edge is the outermost one that
+/// two of the stack share (`shared_edge`, the rule the page's own edge is found by), for a stack of
+/// three lines or more; a line alone, a pair, and a ragged block with no shared edge have none and
+/// are judged against the page's column as before.
+fn mark_columns(lines: &mut [Placed], frame: &Frame) {
+    if lines.len() > MAX_COLUMN_LINES {
+        return;
+    }
+    let middle = |line: &Placed| (line.top + line.bottom) / 2.0;
+    let floor = 0.5 * frame.body_height;
+    let mut stack: Vec<usize> = (0..lines.len()).collect();
+    fn root(stack: &[usize], mut at: usize) -> usize {
+        while let Some(&up) = stack.get(at) {
+            if up == at {
+                break;
+            }
+            at = up;
+        }
+        at
+    }
+    for (at, above) in lines.iter().enumerate() {
+        // The nearest line below that overlaps this one horizontally.
+        let below = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| {
+                let overlap = above.right.min(line.right) - above.left.max(line.left);
+                overlap >= COLUMN_OVERLAP * (above.right - above.left).min(line.right - line.left) && middle(line) - middle(above) > floor
+            })
+            .min_by(|(_, a), (_, b)| middle(a).total_cmp(&middle(b)));
+        let Some((next, line)) = below else { continue };
+        let step = middle(line) - middle(above);
+        let spaced = if frame.pitch > 0.0 { step <= PITCH_SHARE * frame.pitch } else { line.top - above.bottom <= LINE_GAP * line.height() };
+        if spaced {
+            let (a, b) = (root(&stack, at), root(&stack, next));
+            if a != b
+                && let Some(slot) = stack.get_mut(b)
+            {
+                *slot = a;
+            }
+        }
+    }
+    let mut columns: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+    for at in 0..lines.len() {
+        columns.entry(root(&stack, at)).or_default().push(at);
+    }
+    let tolerance = EDGE_SHARE * frame.body_height;
+    for members in columns.values().filter(|members| members.len() >= 3) {
+        let rights: Vec<f32> = members.iter().filter_map(|at| lines.get(*at)).map(|line| line.right).collect();
+        let Some(edge) = shared_edge(rights, tolerance, false) else { continue };
+        for at in members {
+            if let Some(line) = lines.get_mut(*at) {
+                line.column_right = Some(edge);
+            }
+        }
     }
 }
 
@@ -388,7 +470,7 @@ impl Frame {
     /// The slack is a SHARE of the column, not a fixed number of points: recognised boxes vary
     /// by more than a fixed slack allows, and a fixed one makes every wrapped line look final.
     fn short(&self, line: &Placed) -> bool {
-        self.width() > 0.0 && line.right < self.left + SHORT_LINE * self.width()
+        self.width() > 0.0 && line.right < self.left + SHORT_LINE * self.width() && !line.reaches_column_edge(EDGE_SHARE * self.body_height)
     }
 }
 
@@ -400,13 +482,19 @@ const EDGE_SHARE: f32 = 0.5;
 /// A line alone out there (a mark the recogniser read in the margin and set into the line it
 /// stands beside) is not an edge of the column; with no two lines at one edge, the outermost one
 /// stands as before. 0.0 for no lines.
-fn column_edge(mut edges: Vec<f32>, tolerance: f32, lowest: bool) -> f32 {
+fn column_edge(edges: Vec<f32>, tolerance: f32, lowest: bool) -> f32 {
+    let outermost = edges.iter().copied().reduce(if lowest { f32::min } else { f32::max });
+    shared_edge(edges, tolerance, lowest).or(outermost).unwrap_or(0.0)
+}
+
+/// The outermost edge that a second line also stands at, within `tolerance` (the lowest for a left
+/// edge, the highest for a right one); none when no two lines share an edge.
+fn shared_edge(mut edges: Vec<f32>, tolerance: f32, lowest: bool) -> Option<f32> {
     edges.sort_by(f32::total_cmp);
     if !lowest {
         edges.reverse();
     }
-    let shared = edges.iter().zip(edges.iter().skip(1)).find(|(edge, next)| (**next - **edge).abs() <= tolerance).map(|(edge, _)| *edge);
-    shared.or_else(|| edges.first().copied()).unwrap_or(0.0)
+    edges.iter().zip(edges.iter().skip(1)).find(|(edge, next)| (**next - **edge).abs() <= tolerance).map(|(edge, _)| *edge)
 }
 
 /// The middle of `values` (the mean of the two middles for an even count); 0.0 for none.
@@ -616,8 +704,12 @@ fn continues(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> boo
     // into. Capitals in a name or a caption are the typeface of the text, so inside a paragraph of
     // body text a line that wrapped into a line of capitals (or out of one) goes on with it, whatever
     // the capitals' own shape. A bold line is a heading by its weight and is left to the rule above.
+    // A line of capitals set from the margin that opens the paragraph is the same text (a name in a
+    // caption, wrapped); one set in the middle is a heading, and a centred line's width says nothing
+    // of whether it wrapped.
     let heading_like = |role: Role| matches!(role, Role::Heading | Role::Label);
-    let body = matches!(role_of(first, frame), Role::Plain | Role::Numbered(_));
+    let first_role = role_of(first, frame);
+    let body = matches!(first_role, Role::Plain | Role::Numbered(_)) || (heading_like(first_role) && !frame.centred(first));
     if body
         && (heading_like(line_role) || heading_like(prev_role))
         && matches!(line_role, Role::Plain | Role::Heading | Role::Label)
@@ -667,7 +759,7 @@ fn wrapped_into(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
 /// Whether the line stands at the column's right edge, within the tolerance the page's column edges
 /// use: a line that could not have run on, which a wrapped line does and an ended one does not.
 fn at_right_edge(line: &Placed, frame: &Frame) -> bool {
-    frame.right - line.right <= EDGE_SHARE * frame.body_height
+    frame.right - line.right <= EDGE_SHARE * frame.body_height || line.reaches_column_edge(EDGE_SHARE * frame.body_height)
 }
 
 /// Whether `line` stands left of the marker that `first` opens with, and not at the column's left
@@ -1380,6 +1472,42 @@ mod tests {
         // A single-spaced block over a double-spaced body: the step between them is more than
         // the lines on either side stand apart, so they are two paragraphs, and the body is one.
         assert_eq!(count(&[150.0, 166.0, 208.0, 240.0, 272.0, 304.0]), 2);
+    }
+
+    /// A table cell has an edge of its own: the lines of a party's name wrapped at the cell's edge
+    /// (about 0.55 of the page's column here) are short of the page's, yet each ran into the next. The
+    /// cell's lines are three or more stacked at a line spacing that share an edge, and a court line
+    /// above them across a blank line, "Plaintiff," below, and a cell side by side are other
+    /// paragraphs.
+    #[test]
+    fn a_cells_wrapped_name_is_one_paragraph() {
+        let cell = |text: &str, right: f32, top: f32| fitted(text, LEFT + 5.0, LEFT + right, top);
+        let rows = |names: [(&str, f32); 4]| {
+            let mut rows = vec![words_at("SUPREME COURT OF THE STATE", LEFT, 100.0, 13.0)];
+            rows.extend(names.iter().enumerate().map(|(at, (text, right))| cell(text, *right, 126.0 + 16.0 * at as f32)));
+            rows.push(words_at("Plaintiff,", LEFT + 5.0, 200.0, 13.0));
+            rows.push(words_at("Index No. 12345", LEFT + 235.0, 126.0, 13.0));
+            // The page's body: lines to the column's full width, the last short.
+            rows.extend([252.0, 268.0, 284.0].map(|top| words_at(BODY_LINE, LEFT, top, 13.0)));
+            rows.push(words_at("of the motion", LEFT, 300.0, 13.0));
+            synthesize(&[region(RegionKind::Text, 0, rows)])
+        };
+        // Lines 2 and 4 end at one edge (within the tolerance), lines 1 and 3 past it.
+        let names = [
+            ("NORTHWIND HARBOR VENTURES AND ELM", 220.0),
+            ("a/k/a WILLOW BRIDGEWATER COPPER", 185.0),
+            ("LANTERN MAPLE RIVER STONE", 201.0),
+            ("a/k/a OAK FIELD, INC.,", 184.0),
+        ];
+        let paragraphs = rows(names);
+        let texts: Vec<&str> = paragraphs.iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(paragraphs.len(), 5, "{texts:?}");
+        assert!(texts[1].starts_with("NORTHWIND") && texts[1].ends_with("INC.,"), "{texts:?}");
+        // A ragged block of lines that share no edge is judged against the page's column, as before:
+        // every line is short, so each is a paragraph.
+        let ragged =
+            rows([("NORTHWIND HARBOR VENTURES AND ELM", 220.0), ("a/k/a WILLOW", 120.0), ("LANTERN MAPLE RIVER STONE", 170.0), ("a/k/a OAK", 100.0)]);
+        assert_eq!(ragged.len(), 8, "{ragged:?}");
     }
 
     /// A sentence that wrapped so a line opens with the word `Exhibit` and a letter is a line of

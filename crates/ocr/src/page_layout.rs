@@ -459,7 +459,7 @@ const LINE_OVERLAP: f32 = 0.35;
 
 /// Lines of one block share at least this much of the narrower one's width; blocks side by side
 /// (columns, a name against its role) do not, and stay apart.
-const COLUMN_OVERLAP: f32 = 0.25;
+pub(crate) const COLUMN_OVERLAP: f32 = 0.25;
 
 /// The top fraction of the page a party/caption block sits in.
 const CAPTION_TOP: f32 = 0.40;
