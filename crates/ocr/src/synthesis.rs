@@ -216,12 +216,12 @@ struct Placed {
     /// them stand from each other: space was left there (a blank line, space after a paragraph).
     /// Known only once the lines it stands among are (see [`mark_blank_lines`]); false until then.
     blank_above: bool,
-    /// The right edge of the column the line is set in, when it is one of three lines or more
-    /// stacked at a line spacing that overlap each other horizontally and two of them share an edge
-    /// (a table cell, a block set in from the page's column). Known only once the lines it stands
-    /// among are (see [`mark_columns`]); `None` until then, and for a line alone or in a ragged
-    /// block, which are judged against the page's column.
-    column_right: Option<f32>,
+    /// The left and right edges of the column the line is set in, when it is one of three lines or
+    /// more stacked at a line spacing that overlap each other horizontally and two of them share a
+    /// right edge (a table cell, a block set in from the page's column). Known only once the lines
+    /// it stands among are (see [`mark_columns`]); `None` until then, and for a line alone or in a
+    /// ragged block, which are judged against the page's column.
+    column: Option<(f32, f32)>,
 }
 
 impl Placed {
@@ -244,7 +244,7 @@ impl Placed {
             all_bold,
             any_bold,
             blank_above: false,
-            column_right: None,
+            column: None,
         };
         for word in &line.words {
             let [left, top, right, bottom] = word.rect;
@@ -263,12 +263,6 @@ impl Placed {
         self.bottom - self.top
     }
 
-    /// Whether the line reaches the right edge of the column it is set in (see [`mark_columns`]),
-    /// within `tolerance`.
-    fn reaches_column_edge(&self, tolerance: f32) -> bool {
-        self.column_right.is_some_and(|edge| self.right >= edge - tolerance)
-    }
-
     fn centre(&self) -> f32 {
         (self.left + self.right) / 2.0
     }
@@ -285,8 +279,11 @@ const MAX_COLUMN_LINES: usize = 2000;
 /// horizontally (`COLUMN_OVERLAP`, as page layout's blocks do), so a blank line ends the stack and
 /// two columns side by side, on one baseline or not, are two. The edge is the outermost one that
 /// two of the stack share (`shared_edge`, the rule the page's own edge is found by), for a stack of
-/// three lines or more; a line alone, a pair, and a ragged block with no shared edge have none and
-/// are judged against the page's column as before.
+/// three lines or more, and its left edge likewise (falling back to the stack's leftmost line); a
+/// line alone, a pair, and a ragged block with no shared right edge have none and are judged against
+/// the page's column as before. The shared edge, not the outermost line, is the column's: a line out
+/// past the rest is an overrun or a mark, not an edge, as it is for the page; and it can only lower
+/// the share a line must reach, so it never makes a line short that the outermost edge would not.
 fn mark_columns(lines: &mut [Placed], frame: &Frame) {
     if lines.len() > MAX_COLUMN_LINES {
         return;
@@ -332,10 +329,12 @@ fn mark_columns(lines: &mut [Placed], frame: &Frame) {
     let tolerance = EDGE_SHARE * frame.body_height;
     for members in columns.values().filter(|members| members.len() >= 3) {
         let rights: Vec<f32> = members.iter().filter_map(|at| lines.get(*at)).map(|line| line.right).collect();
-        let Some(edge) = shared_edge(rights, tolerance, false) else { continue };
+        let lefts: Vec<f32> = members.iter().filter_map(|at| lines.get(*at)).map(|line| line.left).collect();
+        let Some(right) = shared_edge(rights, tolerance, false) else { continue };
+        let Some(left) = shared_edge(lefts.clone(), tolerance, true).or_else(|| lefts.iter().copied().reduce(f32::min)) else { continue };
         for at in members {
             if let Some(line) = lines.get_mut(*at) {
-                line.column_right = Some(edge);
+                line.column = Some((left, right));
             }
         }
     }
@@ -470,7 +469,10 @@ impl Frame {
     /// The slack is a SHARE of the column, not a fixed number of points: recognised boxes vary
     /// by more than a fixed slack allows, and a fixed one makes every wrapped line look final.
     fn short(&self, line: &Placed) -> bool {
-        self.width() > 0.0 && line.right < self.left + SHORT_LINE * self.width() && !line.reaches_column_edge(EDGE_SHARE * self.body_height)
+        // The column the line is set in, the page's where it has none of its own.
+        let (left, right) = line.column.unwrap_or((self.left, self.right));
+        let width = (right - left).max(0.0);
+        width > 0.0 && line.right < left + SHORT_LINE * width
     }
 }
 
@@ -759,7 +761,8 @@ fn wrapped_into(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
 /// Whether the line stands at the column's right edge, within the tolerance the page's column edges
 /// use: a line that could not have run on, which a wrapped line does and an ended one does not.
 fn at_right_edge(line: &Placed, frame: &Frame) -> bool {
-    frame.right - line.right <= EDGE_SHARE * frame.body_height || line.reaches_column_edge(EDGE_SHARE * frame.body_height)
+    let right = line.column.map_or(frame.right, |(_, right)| right);
+    right - line.right <= EDGE_SHARE * frame.body_height
 }
 
 /// Whether `line` stands left of the marker that `first` opens with, and not at the column's left
@@ -1492,12 +1495,14 @@ mod tests {
             rows.push(words_at("of the motion", LEFT, 300.0, 13.0));
             synthesize(&[region(RegionKind::Text, 0, rows)])
         };
-        // Lines 2 and 4 end at one edge (within the tolerance), lines 1 and 3 past it.
+        // Lines 2 and 3 end at one edge (within the tolerance); line 1 stops 11 short of it, past the
+        // tolerance but within 0.75 of the cell's width (the cell is 105 to 322, so the threshold is
+        // 268 and line 1 ends at 311). Against the page's column (threshold 389) every line is short.
         let names = [
-            ("NORTHWIND HARBOR VENTURES AND ELM", 220.0),
-            ("a/k/a WILLOW BRIDGEWATER COPPER", 185.0),
-            ("LANTERN MAPLE RIVER STONE", 201.0),
-            ("a/k/a OAK FIELD, INC.,", 184.0),
+            ("NORTHWIND HARBOR VENTURES AND ELM", 211.0),
+            ("a/k/a WILLOW BRIDGEWATER COPPER", 220.0),
+            ("LANTERN MAPLE RIVER STONE", 222.0),
+            ("a/k/a OAK FIELD, INC.,", 150.0),
         ];
         let paragraphs = rows(names);
         let texts: Vec<&str> = paragraphs.iter().map(|p| p.text.as_str()).collect();
