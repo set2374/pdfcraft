@@ -934,3 +934,16 @@ Root-Cause Review:
 - Fix strategy: ask the question at its source: a line ended if it is short or the next word fits, in one helper that the grouping and the item test (`opens_item`, which asked it by position) share.
 - Regression test: the test above; the existing caption and cell tests; the fixtures whose lines stopped short of the edge by a word without wrapping now run to it (the first lines of indented paragraphs, an item's lines, the sized lines of the OCR layer test), since a paragraph's lines end at one edge.
 - Blast radius: a text page's lines set short of the edge for a reason other than a writer's break (a block set in from the right margin with fewer than three lines at one edge, a ragged-left block) read as paragraphs of a line each where the next word would have fitted. Not run here: no Rust build on this Mac.
+
+## The edge a stack's lines end at reaches the lines: `crates/ocr/src/synthesis.rs` (mark_page_lines, room_for_next_word)
+
+Root-Cause Review:
+- Symptom: every line of a justified block quotation (eleven lines at 144 to 468, three at 144 to 468 in another paper) read as a paragraph of its own, and a block set in from the margins in a test did the same, after the fit rule.
+- Reproduction: synthesis.rs `a_block_set_in_from_the_margins_is_not_a_run_of_centred_titles` (six paragraphs where three were expected) and `a_justified_block_quotation_is_one_paragraph_and_a_ragged_one_is_a_line_each` (six lines at one inset edge, one paragraph).
+- Source: crates/ocr/src/synthesis.rs, `mark_page_lines`: `mark_columns` set `stack_right` on the copy of the page's lines it marks, and the write back to the lines the grouping reads copied the column and the caption's blank lines but not `stack_right`.
+- Root cause: the invariant that the edge a block's lines end at is the measure they wrap at held in the marking pass and was dropped where its result is handed over, so `room_for_next_word` measured every quotation line against the page's edge, 72 points further right, where the next word always fits. The fit rule's fallback for a block set in from the page's column was never consulted.
+- Evidence: geometry only: eleven lines at 144 to 468 in a column 72 to 540: `three_share` of their rights is 468, the room after each line is 0; with the edge dropped it is 72.
+- Scope: the class of blocks of three lines or more, stacked at a line spacing, that end at one right edge (a quotation, a justified paragraph set in from the page's column): their edge is their measure. A ragged block set in from the right shares no edge and is measured against the page's: each line the next word fits on is a paragraph, which the new test records.
+- Fix strategy: hand the edge over with the other marks of the page's lines.
+- Regression test: the two tests above, and `the_next_marker_after_an_item_at_the_edge_opens_an_item`, whose line before an item now runs partway in natural type: a line stretched to a width (`fitted`) has glyphs wider than natural, which overestimates the next word, and made the fixture's marker `(iv)` look unfitted.
+- Blast radius: a block of three lines that end within the tolerance by chance becomes a measure (an address whose lines end together). Not run here: no Rust build on this Mac.

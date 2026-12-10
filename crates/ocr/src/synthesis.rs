@@ -303,6 +303,7 @@ fn mark_page_lines(ordered: &[&Region], lines: &mut [Vec<Placed>], frame: &Frame
         let caption = ordered.get(at).is_some_and(|region| matches!(region.kind, RegionKind::Caption | RegionKind::CaptionColumn));
         if let Some(line) = lines.get_mut(at).and_then(|placed| placed.get_mut(index)) {
             line.column = marked.column;
+            line.stack_right = marked.stack_right;
             if caption {
                 line.blank_above = marked.blank_above;
             }
@@ -1437,7 +1438,7 @@ mod tests {
             let mut rows = wide_lines(164.0);
             // An item that stops 60 short of the edge (against 6, EDGE_SHARE * BODY, and past 0.75 of the
             // column), which ends the paragraph the lines above make; then an item that runs to the edge.
-            rows.push(fitted("of the motion and asks the court;", LEFT, right - 60.0, 200.0));
+            rows.push(words_at("of the motion and asks the court to grant the relief sought;", LEFT, 200.0, BODY));
             rows.push(fitted(first, LEFT, right + over, 218.0));
             rows.push(words_at(next, LEFT, 236.0, BODY));
             synthesize(&[region(RegionKind::Text, 0, rows)]).len()
@@ -1762,6 +1763,39 @@ mod tests {
         let texts: Vec<String> = synthesize(&[region(RegionKind::Text, 0, rows)]).into_iter().map(|p| p.text).collect();
         let joined = "ROSALIND TEMPLE and MARTIN MERIDIAN as TRUSTEES of the Hall of JULIAN THORNE, DOUGLAS THORNE,";
         assert!(texts.iter().any(|text| text == joined), "{texts:?}");
+    }
+
+    /// The lines of a justified block quotation, set in from both margins, all end at one edge: that
+    /// edge is the measure they wrap at, and the room after each is none, so the quotation is one
+    /// paragraph however far the page's own edge is. A ragged one, whose lines share no edge, has the
+    /// page's edge to be measured against: the room after most lines fits the next word, and those
+    /// lines each end a paragraph. (A ragged quotation set in from the right is told from an address only by an
+    /// edge its lines share.)
+    #[test]
+    fn a_justified_block_quotation_is_one_paragraph_and_a_ragged_one_is_a_line_each() {
+        let right = right_edge(&words_at(BODY_LINE, LEFT, 0.0, BODY));
+        let above = || {
+            let mut rows: Vec<Vec<Word>> = [100.0, 116.0, 132.0].iter().map(|top| words_at(BODY_LINE, LEFT, *top, BODY)).collect();
+            rows.push(words_at("of the motion", LEFT, 148.0, BODY));
+            rows
+        };
+        let text = "of the motion and asks the court to grant the relief sought in it";
+        let mut rows = above();
+        rows.extend([200.0, 216.0, 232.0, 248.0, 264.0, 280.0].map(|top| fitted(text, LEFT + 72.0, right - 72.0, top)));
+        rows.push(words_at("of the motion", LEFT + 72.0, 296.0, BODY));
+        assert_eq!(synthesize(&[region(RegionKind::Text, 0, rows)]).len(), 2);
+        let mut rows = above();
+        let ragged = [
+            "of the motion and asks the court to grant",
+            "the relief sought in it and for such other",
+            "relief as the court deems just and",
+            "proper in the premises of the case",
+            "before it now",
+        ];
+        rows.extend(ragged.iter().enumerate().map(|(at, line)| words_at(line, LEFT + 72.0, 200.0 + 16.0 * at as f32, BODY)));
+        // Lines that end a word's width or more short of the page's edge are ended; the ones within a
+        // word of it wrapped: more paragraphs than the quotation's two.
+        assert!(synthesize(&[region(RegionKind::Text, 0, rows)]).len() > 2);
     }
 
     /// A paragraph's lines share one alignment, so a line goes left of the one before it only as a
