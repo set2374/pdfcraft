@@ -751,3 +751,24 @@ Root-Cause Review:
 - Fix strategy: require the earlier line to fill `SHORT_LINE` of the column, measured by width.
 - Regression test: the test above; the existing heading tests keep passing (their heading lines are single).
 - Blast radius: a heading of two lines whose first is under 0.75 of the column reads as two headings (it had room for the word). Not run here: no Rust build on this Mac.
+
+## A heading never begins on the line a wrapped line runs into: `crates/ocr/src/synthesis.rs` (continues, wrapped_into)
+
+Native-Code-First Review:
+- Need: inside a paragraph of body text, a line of capitals that a wrapped line runs into goes on with the paragraph, whatever the capitals' shape.
+- Search: crates/ocr/src/synthesis.rs (`continues`, `role_of`, `heading_shaped`, `Frame::short`, `close`, `font_agrees`, `EDGE_SHARE`), crates/ocr/src/page_layout.rs (`is_caption_line`), crates/ocr/Cargo.toml (no new dependency).
+- Native option: every test the rule needs exists (`short`, `close`, `font_agrees`, the edge tolerance); `heading_shaped` is left as it is.
+- Gap: no function says a line wrapped into the next; the Plain arm and the heading arms each judge by role alone.
+- Decision: extend `continues` with one early rule and one small function (`wrapped_into`) that names the wrap test once; `ends_sentence` names the closing marks.
+- Duplication check: the rule is stated once, for both directions (a wrapped line into capitals, capitals into the body line after them); the heading arms below it are unchanged.
+
+Root-Cause Review:
+- Symptom: a party name set in capitals over three lines, with a lowercase abbreviation in the first and the last, was cut between the first and second line (a caption of an affirmation and of a notice).
+- Reproduction: synthesis.rs `a_line_of_capitals_that_a_wrapped_line_runs_into_is_no_heading`: three lines at one left edge, one pitch apart, the first two filling the column, the middle one all capitals; and a capitals line after a short last line.
+- Source: crates/ocr/src/synthesis.rs, `role_of` and `continues`: the middle line is a heading by its own shape (`heading_shaped`: all capitals, two words or more), and `continues` has no arm that takes a heading after a body line.
+- Root cause: a line was judged a heading from itself alone. A heading is set apart from the text before it; the line a wrapped line runs into is not set apart, so its capitals are the text's typeface (a name, a caption) and not a heading.
+- Evidence: geometry only: three lines at 72..322, 72..329 and 72..331, one pitch apart, the same height; the first is under no sentence mark; the page measured one paragraph.
+- Scope: a paragraph whose first line is body text or a numbered item, whose line before the capitals line is not short, ends no sentence, is close, in the same font height and at the same left edge; a bold line is left to the weight rule; a heading after a paragraph's short or sentence-ending last line opens its own paragraph as before.
+- Fix strategy: in `continues`, where the wrap is known, a line that wrapped into a heading-shaped line, or out of one, continues the paragraph.
+- Regression test: the test above.
+- Blast radius: a capitals heading that directly follows a full, unpunctuated body line of the same height at the same edge is read as part of the paragraph. Not settled: the caption's lines are judged against the page's column (`Frame::short`), so a caption cell narrower than 0.75 of the page's column reads as short; I could not tell from the report whether the frame there is the cell. Also not settled: how lines 2 and 3 joined in the measured output, since the old arm for a heading then a body line takes only a lone capitals word; the new rule covers that direction as well. Not run here: no Rust build on this Mac.

@@ -570,7 +570,22 @@ fn continues(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> boo
     if prev.all_bold && !line.any_bold {
         return false;
     }
-    match (role_of(prev, frame), role_of(line, frame)) {
+    let (prev_role, line_role) = (role_of(prev, frame), role_of(line, frame));
+    // A heading is set apart from the text before it: it never begins on the line a wrapped line runs
+    // into. Capitals in a name or a caption are the typeface of the text, so inside a paragraph of
+    // body text a line that wrapped into a line of capitals (or out of one) goes on with it, whatever
+    // the capitals' own shape. A bold line is a heading by its weight and is left to the rule above.
+    let heading_like = |role: Role| matches!(role, Role::Heading | Role::Label);
+    let body = matches!(role_of(first, frame), Role::Plain | Role::Numbered(_));
+    if body
+        && (heading_like(line_role) || heading_like(prev_role))
+        && matches!(line_role, Role::Plain | Role::Heading | Role::Label)
+        && !(line.all_bold && !prev.any_bold)
+        && wrapped_into(prev, line, frame)
+    {
+        return true;
+    }
+    match (prev_role, line_role) {
         (Role::Numbered(_) | Role::Plain, Role::Plain) => {
             !frame.short(prev)
                 && close(prev, line, frame)
@@ -595,6 +610,21 @@ fn continues(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> boo
         }
         _ => false,
     }
+}
+
+/// Whether `line` is where `prev` wrapped to: `prev` fills the column, ends no sentence, and `line`
+/// is the next line down in the same font and at the same left edge.
+fn wrapped_into(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
+    !frame.short(prev)
+        && !ends_sentence(&prev.text)
+        && font_agrees(prev.height(), line.height())
+        && (line.left - prev.left).abs() <= EDGE_SHARE * frame.body_height
+        && close(prev, line, frame)
+}
+
+/// Whether `text` ends on a mark that closes a sentence or an item.
+fn ends_sentence(text: &str) -> bool {
+    text.trim_end().ends_with(['.', ';', ':', '?', '!'])
 }
 
 /// Whether two lines are a line spacing apart, the second below the first: close enough to be one
@@ -1163,6 +1193,38 @@ mod tests {
             let found = paragraphs.iter().filter(|p| matches!(p.kind, ParagraphKind::SectionHeading { .. })).count();
             assert_eq!(found, headings, "{first}: {paragraphs:?}");
         }
+    }
+
+    /// A line of capitals in the middle of a paragraph is the typeface of its text (a name, a
+    /// caption), not a heading: a line that wrapped into it, and the line after it, go on with it. A
+    /// heading after a paragraph's short last line is set apart, and opens its own paragraph.
+    #[test]
+    fn a_line_of_capitals_that_a_wrapped_line_runs_into_is_no_heading() {
+        let body = words_at(BODY_LINE, LEFT, 200.0, BODY);
+        let right = right_edge(&body);
+        let paragraphs = synthesize(&[region(
+            RegionKind::Text,
+            0,
+            vec![
+                fitted("ALPHA BETA a/k/a GAMMA DELTA EPSILON", LEFT, right, 218.0),
+                fitted("ZETA ETA THETA IOTA KAPPA", LEFT, right, 236.0),
+                words_at("LAMBDA MU a/k/a NU", LEFT, 254.0, BODY),
+            ],
+        )]);
+        assert_eq!(paragraphs.len(), 1, "{paragraphs:?}");
+        assert_eq!(paragraphs[0].kind, ParagraphKind::Body, "{paragraphs:?}");
+        let after_short_last_line = synthesize(&[region(
+            RegionKind::Text,
+            0,
+            vec![
+                words_at(BODY_LINE, LEFT, 200.0, BODY),
+                words_at(BODY_LINE, LEFT, 218.0, BODY),
+                words_at("of the motion", LEFT, 236.0, BODY),
+                words_at("ZETA ETA THETA", LEFT, 254.0, BODY),
+            ],
+        )]);
+        assert_eq!(after_short_last_line.len(), 2, "{after_short_last_line:?}");
+        assert!(matches!(after_short_last_line[1].kind, ParagraphKind::SectionHeading { .. }), "{after_short_last_line:?}");
     }
 
     /// A sentence that wrapped so a line opens with the word `Exhibit` and a letter is a line of
