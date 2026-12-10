@@ -731,26 +731,27 @@ Root-Cause Review:
 - Regression test: the test above (to the edge and 4 past; successors `(c)`→`(d)`, `(iv)`→`(v)`, `2.`→`3.`, `3)`→`4)`, `b.`→`c.`; non-successors; a paragraph of ordinary words), and `a_marker_after_a_wrapped_line_is_the_sentence_going_on`, whose first line is ordinary words.
 - Blast radius: a sentence that opens with a marker and wraps at the edge, followed by the next marker with its own paragraph (`(a)` then `(b)` set as separate items that wrap) is split as it was before; a wrapped sentence inside a list whose next line is a bracketed `(i)` after `(h)` splits as an item, which it is. Not run here: no Rust build on this Mac.
 
-## A centred heading line runs into the next only where it wrapped: `crates/ocr/src/synthesis.rs` (continues, Frame::fills)
+## A heading keeps one case style across a line break: `crates/ocr/src/synthesis.rs` (continues, capitals_line)
 
 Native-Code-First Review:
-- Need: to know whether a centred heading line wrapped, which its right end cannot say.
-- Search: crates/ocr/src/synthesis.rs (`continues`, `Frame::short`, `SHORT_LINE`, `Frame::width`), crates/ocr/src/page_layout.rs (`same_block`), crates/ocr/Cargo.toml (no new dependency).
-- Native option: `SHORT_LINE`, the share a body line must reach to have wrapped, applied to a line's own width instead of its right end.
-- Gap: `Frame::short` measures where a line ends; a centred line ends in the middle of the column whether it wrapped or not.
-- Decision: extend `Frame` with one method, `fills`, beside `short`, and use it in the one arm that joins heading lines.
-- Duplication check: same constant and same share as `short`, measured for centred lines; no second threshold.
+- Need: to tell a wrapped heading from a heading and the subtitle under it.
+- Search: crates/ocr/src/synthesis.rs (`continues`, `role_of`, `heading_shaped`, `title_shaped`, `capitals_word`, and the bold rule at the head of `continues`, which keeps a paragraph's weight across a break), crates/ocr/Cargo.toml (no new dependency).
+- Native option: the bold rule's idea (a paragraph does not change its typeface at a line break) applied to case; `heading_shaped` already tests for all capitals, but asks for two words.
+- Gap: the roles do not carry the case style: a heading set in the body's size is a `Label` whether it is capitals (`heading_shaped`) or title case (`title_shaped`), so comparing roles cannot see it.
+- Decision: extend: one small function, `capitals_line` (every letter upper case, at least one), compared across the line break in the one arm that joins heading lines.
+- Duplication check: `capitals_word` asks for one word and `heading_shaped` for two or more; this asks the case of a line of any length, and replaces nothing.
 
 Root-Cause Review:
-- Symptom: a centred heading line and the shorter centred line under it (a bracketed phrase) were read as one heading, five times in one paper, where the original has two paragraphs.
-- Reproduction: synthesis.rs `a_centred_line_runs_into_the_next_only_where_it_wrapped`: a centred capitals line at half the column with a shorter centred line under it makes two headings; one at 83 percent of the column makes one.
+- Symptom: a centred heading line and the shorter centred line under it, a bracketed phrase in mixed case, were read as one heading, five times in one paper, where the original has two paragraphs.
+- Reproduction: synthesis.rs `a_heading_changing_case_style_at_a_line_break_is_two_headings`: a line of capitals then a bracketed line in mixed case makes two headings; two lines of capitals make one; two title case lines of different lengths make one.
 - Source: crates/ocr/src/synthesis.rs, `continues`, the (`Heading`|`Label`, `Heading`|`Label`) arm: it joined two such lines on font agreement and closeness alone.
-- Root cause: the arm never asked whether the first line wrapped. A line that wrapped did so because the next word did not fit, so it fills most of the column; a centred line at about half the column had room for the next line's first word, so the writer ended it.
-- Evidence: geometry only: first lines 228, 242, 232 and 250 wide in a column 468 wide (49 to 53 percent), each with a centred line under it (three at most 100 wide, one 268 wide); the memo's three-line title has lines at 79, 81 and 75 percent, the first two as the earlier line.
-- Scope: every pair of heading-shaped lines, centred or not, whose first line is under 0.75 of the column wide; a lone capitals word after a heading is another arm and unchanged.
-- Fix strategy: require the earlier line to fill `SHORT_LINE` of the column, measured by width.
-- Regression test: the test above; the existing heading tests keep passing (their heading lines are single).
-- Blast radius: a heading of two lines whose first is under 0.75 of the column reads as two headings (it had room for the word). Not run here: no Rust build on this Mac.
+- Root cause: the arm never asked whether the second line is the first one's wrap. A heading keeps one case style across a line break, as a paragraph keeps its weight; a change from capitals to mixed case is a heading and its subtitle. Nothing compared the two lines' case.
+- Evidence: geometry and case only: first lines 228, 242, 232 and 250 wide in a column 468 wide, set wholly in capitals, each with a centred line under it in mixed case (three at most 100 wide, one 268 wide, wider than its first); the memo's three-line title is wholly capitals in all three lines.
+- Scope: every pair of heading-shaped or title-shaped lines where one is wholly in capitals and the other is not; a lone capitals word after a heading is another arm and unchanged.
+- Fix strategy: require the two lines to share a case style, with the arm's other conditions kept.
+- Width measure tried and dropped: a first version required the earlier line to fill `SHORT_LINE` of the column, as a body line must to have wrapped. A centred heading is often set with indents of its own, so it wraps at its own measure, not the page column: a wrapped indented heading and two short headings look alike by width, and the measure split a two-line title in title case that is set in from the margins (`a_block_set_in_from_the_margins_is_not_a_run_of_centred_titles`).
+- Regression test: the test above; `a_block_set_in_from_the_margins_is_not_a_run_of_centred_titles` keeps its two-line title in title case as one heading.
+- Blast radius: a heading whose second line differs in case from its first (a capitals heading wrapping into a title-case word, or the reverse) reads as two headings. Not run here: no Rust build on this Mac.
 
 ## A heading never begins on the line a wrapped line runs into: `crates/ocr/src/synthesis.rs` (continues, wrapped_into)
 

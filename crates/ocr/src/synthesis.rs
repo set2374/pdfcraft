@@ -347,12 +347,6 @@ impl Frame {
         self.width() > 0.0 && (line.centre() - self.centre()).abs() <= CENTRE_SHARE * self.width()
     }
 
-    /// Whether the line fills most of the column's width, as a line that wrapped does. A centred
-    /// line's right end says nothing of whether it wrapped, so its width does.
-    fn fills(&self, line: &Placed) -> bool {
-        self.width() > 0.0 && line.right - line.left >= SHORT_LINE * self.width()
-    }
-
     /// Whether the line ends its paragraph: it stops well short of the column's right edge.
     /// The slack is a SHARE of the column, not a fixed number of points: recognised boxes vary
     /// by more than a fixed slack allows, and a fixed one makes every wrapped line look final.
@@ -609,11 +603,11 @@ fn continues(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> boo
         (Role::Heading | Role::Label, Role::Plain) => {
             capitals_word(&line.text) && !is_list_item(&prev.text) && font_agrees(prev.height(), line.height()) && close(prev, line, frame)
         }
-        // A heading line runs into the next only where it wrapped: a line that wrapped did so because
-        // the next word did not fit, so it fills most of the column; a centred line at half the column
-        // had room for that word, and the writer ended it.
+        // A heading keeps one case style across a line break, as a paragraph keeps its weight: a line
+        // of capitals followed by one in mixed case is a heading and its subtitle, not a wrap. (The
+        // roles do not say it: a heading set in the body's size is a `Label` either way.)
         (Role::Heading | Role::Label, Role::Heading | Role::Label) => {
-            frame.fills(prev)
+            capitals_line(&prev.text) == capitals_line(&line.text)
                 && !is_list_item(&prev.text)
                 && !is_list_item(&line.text)
                 && font_agrees(prev.height(), line.height())
@@ -691,6 +685,11 @@ fn heading_shaped(text: &str) -> bool {
         }
     }
     letters > 0 && text.split_whitespace().count() >= 2
+}
+
+/// Whether every letter of `text` is upper case, and there is at least one: a line set in capitals.
+fn capitals_line(text: &str) -> bool {
+    text.chars().any(char::is_alphabetic) && text.chars().filter(|c| c.is_alphabetic()).all(char::is_uppercase)
 }
 
 /// Whether `text` is one word of two letters or more, every letter upper case.
@@ -1195,18 +1194,20 @@ mod tests {
         assert_eq!(rows("of the motion and asks the court;", "(2) of the motion", 0.0), 1);
     }
 
-    /// Two centred heading lines are one heading only where the first wrapped, which fills most of
-    /// the column; a centred line at half the column was ended by its writer, and the line under it
-    /// is another.
+    /// A heading keeps one case style across a line break: a line of capitals followed by a line in
+    /// mixed case is a heading and its subtitle, not a wrapped heading, however the two are set;
+    /// two lines of capitals, or two of title case at different lengths, are one heading.
     #[test]
-    fn a_centred_line_runs_into_the_next_only_where_it_wrapped() {
+    fn a_heading_changing_case_style_at_a_line_break_is_two_headings() {
         let body = words_at(BODY_LINE, LEFT, 200.0, BODY);
         let right = right_edge(&body);
-        // (the first line, the line under it, how many headings they make): 51 and 83 percent of the
-        // column against SHORT_LINE, 75.
-        for (first, second, headings) in
-            [("THE FIRST SECTION OF THE ESSAY", "(AND ITS PARTS)", 2), ("THE FIRST SECTION OF THE ESSAY AND ITS MANY PARTS", "AND ITS PARTS", 1)]
-        {
+        // (the first line, the line under it, how many headings they make)
+        for (first, second, headings) in [
+            ("THE FIRST SECTION OF THE ESSAY", "(and its parts)", 2),
+            ("THE FIRST SECTION OF THE ESSAY", "(AND ITS PARTS)", 1),
+            ("THE FIRST SECTION OF THE ESSAY AND ITS MANY PARTS", "AND ITS PARTS", 1),
+            ("The First Section of the Essay", "and Its Parts", 1),
+        ] {
             let region = region(
                 RegionKind::Text,
                 0,
@@ -1220,7 +1221,7 @@ mod tests {
             );
             let paragraphs = synthesize(&[region]);
             let found = paragraphs.iter().filter(|p| matches!(p.kind, ParagraphKind::SectionHeading { .. })).count();
-            assert_eq!(found, headings, "{first}: {paragraphs:?}");
+            assert_eq!(found, headings, "{first} / {second}: {paragraphs:?}");
         }
     }
 
