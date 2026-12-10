@@ -280,7 +280,7 @@ fn mark_blank_lines(lines: &mut [Placed], frame: &Frame) {
     let blank: Vec<bool> = (0..lines.len())
         .map(|at| {
             let Some(own) = step(at) else { return false };
-            let around: Vec<f32> = [at.checked_sub(1).and_then(&step), step(at + 1)].into_iter().flatten().collect();
+            let around: Vec<f32> = [at.checked_sub(1).and_then(step), step(at + 1)].into_iter().flatten().collect();
             !around.is_empty() && own > PITCH_SHARE * (around.iter().sum::<f32>() / around.len() as f32)
         })
         .collect();
