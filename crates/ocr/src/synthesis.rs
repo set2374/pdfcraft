@@ -757,7 +757,7 @@ fn continues(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> boo
     // the capitals' own shape. A bold line is a heading by its weight and is left to the rule above.
     // A paragraph that opens with a line of capitals is not taken for body text: whether such a line
     // wrapped is the question of whether the next word would have fitted, which a text row cannot say
-    // (a firm's name above its address is the same shape).
+    // (a sender's name above its address is the same shape).
     let heading_like = |role: Role| matches!(role, Role::Heading | Role::Label);
     let body = matches!(role_of(first, frame), Role::Plain | Role::Numbered(_));
     if body
