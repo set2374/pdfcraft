@@ -742,7 +742,7 @@ Native-Code-First Review:
 - Duplication check: same constant and same share as `short`, measured for centred lines; no second threshold.
 
 Root-Cause Review:
-- Symptom: a centred heading line and the shorter centred line under it (a bracketed phrase) were read as one heading, five times in one pleading, where the original has two paragraphs.
+- Symptom: a centred heading line and the shorter centred line under it (a bracketed phrase) were read as one heading, five times in one paper, where the original has two paragraphs.
 - Reproduction: synthesis.rs `a_centred_line_runs_into_the_next_only_where_it_wrapped`: a centred capitals line at half the column with a shorter centred line under it makes two headings; one at 83 percent of the column makes one.
 - Source: crates/ocr/src/synthesis.rs, `continues`, the (`Heading`|`Label`, `Heading`|`Label`) arm: it joined two such lines on font agreement and closeness alone.
 - Root cause: the arm never asked whether the first line wrapped. A line that wrapped did so because the next word did not fit, so it fills most of the column; a centred line at about half the column had room for the next line's first word, so the writer ended it.
@@ -763,7 +763,7 @@ Native-Code-First Review:
 - Duplication check: the rule is stated once, for both directions (a wrapped line into capitals, capitals into the body line after them); the heading arms below it are unchanged.
 
 Root-Cause Review:
-- Symptom: a party name set in capitals over three lines, with a lowercase abbreviation in the first and the last, was cut between the first and second line (a caption of an affirmation and of a notice).
+- Symptom: a party name set in capitals over three lines, with a lowercase abbreviation in the first and the last, was cut between the first and second line (the captions of two papers).
 - Reproduction: synthesis.rs `a_line_of_capitals_that_a_wrapped_line_runs_into_is_no_heading`: three lines at one left edge, one pitch apart, the first two filling the column, the middle one all capitals; and a capitals line after a short last line.
 - Source: crates/ocr/src/synthesis.rs, `role_of` and `continues`: the middle line is a heading by its own shape (`heading_shaped`: all capitals, two words or more), and `continues` has no arm that takes a heading after a body line.
 - Root cause: a line was judged a heading from itself alone. A heading is set apart from the text before it; the line a wrapped line runs into is not set apart, so its capitals are the text's typeface (a name, a caption) and not a heading.
