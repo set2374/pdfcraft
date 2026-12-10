@@ -216,11 +216,11 @@ struct Placed {
     /// them stand from each other: space was left there (a blank line, space after a paragraph).
     /// Known only once the lines it stands among are (see [`mark_blank_lines`]); false until then.
     blank_above: bool,
-    /// The left and right edges of the column the line is set in, when it is one of three lines or
-    /// more stacked at a line spacing that overlap each other horizontally and two of them share a
-    /// right edge (a table cell, a block set in from the page's column). Known only once the lines
-    /// it stands among are (see [`mark_columns`]); `None` until then, and for a line alone or in a
-    /// ragged block, which are judged against the page's column.
+    /// The left and right edges of the column the line is set in, when it is one of two lines or
+    /// more stacked at a line spacing that overlap each other horizontally and text stands beside
+    /// them (a table cell): the right edge is where that text begins. Known only once the lines it
+    /// stands among are (see [`mark_columns`]); `None` until then, and for a line alone or in a
+    /// block with nothing beside it, which are judged against the page's column.
     column: Option<(f32, f32)>,
 }
 
@@ -271,19 +271,20 @@ impl Placed {
 /// The most lines [`mark_columns`] compares with each other, two at a time.
 const MAX_COLUMN_LINES: usize = 2000;
 
-/// Marks the right edge of the column each line is set in. A table cell or a block set in from the
-/// page's column has an edge of its own, which the page's column (`Frame`) does not say: every line
-/// of a cell's wrapped name is short of it. The lines of one column are the lines stacked at a line
-/// spacing (a step to the nearest line below, within `PITCH_SHARE` times the page's pitch, or the
-/// gap `close` takes for a line spacing where the pitch is unknown) that overlap each other
-/// horizontally (`COLUMN_OVERLAP`, as page layout's blocks do), so a blank line ends the stack and
-/// two columns side by side, on one baseline or not, are two. The edge is the outermost one that
-/// two of the stack share (`shared_edge`, the rule the page's own edge is found by), for a stack of
-/// three lines or more, and its left edge likewise (falling back to the stack's leftmost line); a
-/// line alone, a pair, and a ragged block with no shared right edge have none and are judged against
-/// the page's column as before. The shared edge, not the outermost line, is the column's: a line out
-/// past the rest is an overrun or a mark, not an edge, as it is for the page; and it can only lower
-/// the share a line must reach, so it never makes a line short that the outermost edge would not.
+/// Marks the column each line is set in. A table cell has an edge of its own, which the page's
+/// column (`Frame`) does not say: every line of a cell's wrapped name is short of the page's. The
+/// lines of one column are the lines stacked at a line spacing (a step to the nearest line below,
+/// within `PITCH_SHARE` times the page's pitch, or the gap `close` takes for a line spacing where
+/// the pitch is unknown) that overlap each other horizontally (`COLUMN_OVERLAP`, as page layout's
+/// blocks do), so a blank line ends the stack and two columns side by side, on one baseline or not,
+/// are two. The stack's left is its shared lowest edge (the rule the page's own is found by), else its
+/// leftmost line. Its right is where the text beside it begins: the nearest line, not in the stack,
+/// that shares rows with it and starts at or past its rightmost line. A line's own right edge cannot
+/// say where its column ends (two ragged lines that happen to end together are no edge), and the
+/// text set beside a column is what bounds it, as the gutter rule in the engine's `read_pieces`
+/// takes a gap for a gutter only where the neighbouring rows keep it clear. A stack with nothing
+/// beside it (an address block, a body paragraph) is open page up to the page's column, and is judged
+/// against it as before.
 fn mark_columns(lines: &mut [Placed], frame: &Frame) {
     if lines.len() > MAX_COLUMN_LINES {
         return;
@@ -327,14 +328,27 @@ fn mark_columns(lines: &mut [Placed], frame: &Frame) {
         columns.entry(root(&stack, at)).or_default().push(at);
     }
     let tolerance = EDGE_SHARE * frame.body_height;
-    for members in columns.values().filter(|members| members.len() >= 3) {
-        let rights: Vec<f32> = members.iter().filter_map(|at| lines.get(*at)).map(|line| line.right).collect();
-        let lefts: Vec<f32> = members.iter().filter_map(|at| lines.get(*at)).map(|line| line.left).collect();
-        let Some(right) = shared_edge(rights, tolerance, false) else { continue };
-        let Some(left) = shared_edge(lefts.clone(), tolerance, true).or_else(|| lefts.iter().copied().reduce(f32::min)) else { continue };
+    for members in columns.values().filter(|members| members.len() >= 2) {
+        let column = {
+            let stacked: Vec<&Placed> = members.iter().filter_map(|at| lines.get(*at)).collect();
+            let top = stacked.iter().map(|line| line.top).fold(f32::INFINITY, f32::min);
+            let bottom = stacked.iter().map(|line| line.bottom).fold(f32::NEG_INFINITY, f32::max);
+            let rightmost = stacked.iter().map(|line| line.right).fold(f32::NEG_INFINITY, f32::max);
+            let lefts: Vec<f32> = stacked.iter().map(|line| line.left).collect();
+            let left = shared_edge(lefts.clone(), tolerance, true).or_else(|| lefts.iter().copied().reduce(f32::min));
+            let beside = lines
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| !members.contains(at))
+                .map(|(_, line)| line)
+                .filter(|line| line.bottom.min(bottom) - line.top.max(top) > floor && line.left >= rightmost - tolerance)
+                .map(|line| line.left)
+                .reduce(f32::min);
+            left.zip(beside)
+        };
         for at in members {
             if let Some(line) = lines.get_mut(*at) {
-                line.column = Some((left, right));
+                line.column = column;
             }
         }
     }
@@ -1477,42 +1491,61 @@ mod tests {
         assert_eq!(count(&[150.0, 166.0, 208.0, 240.0, 272.0, 304.0]), 2);
     }
 
-    /// A table cell has an edge of its own: the lines of a party's name wrapped at the cell's edge
-    /// (about 0.55 of the page's column here) are short of the page's, yet each ran into the next. The
-    /// cell's lines are three or more stacked at a line spacing that share an edge, and a court line
-    /// above them across a blank line, "Plaintiff," below, and a cell side by side are other
-    /// paragraphs.
+    /// A table cell has an edge of its own, the text beside it: the lines of a party's name wrapped
+    /// there are short of the page's column, yet each ran into the next. A court line above them across
+    /// a blank line, "Plaintiff," below, and the cell beside are other paragraphs. With nothing beside
+    /// the lines, they are an address's lines and each stays a paragraph.
     #[test]
     fn a_cells_wrapped_name_is_one_paragraph() {
         let cell = |text: &str, right: f32, top: f32| fitted(text, LEFT + 5.0, LEFT + right, top);
-        let rows = |names: [(&str, f32); 4]| {
+        let rows = |names: [(&str, f32); 4], beside: bool| {
             let mut rows = vec![words_at("SUPREME COURT OF THE STATE", LEFT, 100.0, 13.0)];
             rows.extend(names.iter().enumerate().map(|(at, (text, right))| cell(text, *right, 126.0 + 16.0 * at as f32)));
             rows.push(words_at("Plaintiff,", LEFT + 5.0, 200.0, 13.0));
-            rows.push(words_at("Index No. 12345", LEFT + 235.0, 126.0, 13.0));
+            if beside {
+                rows.push(words_at("Index No. 12345", LEFT + 235.0, 126.0, 13.0));
+            }
             // The page's body: lines to the column's full width, the last short.
             rows.extend([252.0, 268.0, 284.0].map(|top| words_at(BODY_LINE, LEFT, top, 13.0)));
             rows.push(words_at("of the motion", LEFT, 300.0, 13.0));
             synthesize(&[region(RegionKind::Text, 0, rows)])
         };
-        // Lines 2 and 3 end at one edge (within the tolerance); line 1 stops 11 short of it, past the
-        // tolerance but within 0.75 of the cell's width (the cell is 105 to 322, so the threshold is
-        // 268 and line 1 ends at 311). Against the page's column (threshold 389) every line is short.
+        // The cell runs from 105 to the text beside it at 335, so the threshold is 277 (against 389 for
+        // the page's column): line 1 ends at 311, 11 short of lines 2 and 3, and none of the three is
+        // short. The lines share an edge here, but the measure does not need one.
         let names = [
             ("NORTHWIND HARBOR VENTURES AND ELM", 211.0),
             ("a/k/a WILLOW BRIDGEWATER COPPER", 220.0),
             ("LANTERN MAPLE RIVER STONE", 222.0),
             ("a/k/a OAK FIELD, INC.,", 150.0),
         ];
-        let paragraphs = rows(names);
+        let paragraphs = rows(names, true);
         let texts: Vec<&str> = paragraphs.iter().map(|p| p.text.as_str()).collect();
         assert_eq!(paragraphs.len(), 5, "{texts:?}");
         assert!(texts[1].starts_with("NORTHWIND") && texts[1].ends_with("INC.,"), "{texts:?}");
-        // A ragged block of lines that share no edge is judged against the page's column, as before:
-        // every line is short, so each is a paragraph.
-        let ragged =
-            rows([("NORTHWIND HARBOR VENTURES AND ELM", 220.0), ("a/k/a WILLOW", 120.0), ("LANTERN MAPLE RIVER STONE", 170.0), ("a/k/a OAK", 100.0)]);
-        assert_eq!(ragged.len(), 8, "{ragged:?}");
+        // Lines that share no edge are as much a column: its edge is the text beside it.
+        let ragged = [
+            ("NORTHWIND HARBOR VENTURES AND ELM", 215.0),
+            ("a/k/a WILLOW BRIDGEWATER", 190.0),
+            ("LANTERN MAPLE RIVER STONE", 225.0),
+            ("a/k/a OAK", 100.0),
+        ];
+        assert_eq!(rows(ragged, true).len(), 5);
+        // The same lines with nothing beside them are judged against the page: each is short.
+        let alone = rows(names, false);
+        assert_eq!(alone.len(), 7, "{alone:?}");
+    }
+
+    /// A ragged address block alone on the page has nothing beside it: its lines are short of the
+    /// page's column, and each is a paragraph.
+    #[test]
+    fn an_address_block_alone_stays_one_paragraph_a_line() {
+        let mut rows: Vec<Vec<Word>> = [100.0, 116.0, 132.0].iter().map(|top| words_at(BODY_LINE, LEFT, *top, 13.0)).collect();
+        rows.push(words_at("of the motion", LEFT, 148.0, 13.0));
+        let address = ["12 Maple Street", "Suite 400", "Brookfield Town", "New York 11556", "United States"];
+        rows.extend(address.iter().enumerate().map(|(at, text)| words_at(text, LEFT, 200.0 + 16.0 * at as f32, 13.0)));
+        let paragraphs = synthesize(&[region(RegionKind::Text, 0, rows)]);
+        assert_eq!(paragraphs.len(), 6, "{paragraphs:?}");
     }
 
     /// A sentence that wrapped so a line opens with the word `Exhibit` and a letter is a line of
