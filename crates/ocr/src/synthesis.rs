@@ -347,6 +347,12 @@ impl Frame {
         self.width() > 0.0 && (line.centre() - self.centre()).abs() <= CENTRE_SHARE * self.width()
     }
 
+    /// Whether the line fills most of the column's width, as a line that wrapped does. A centred
+    /// line's right end says nothing of whether it wrapped, so its width does.
+    fn fills(&self, line: &Placed) -> bool {
+        self.width() > 0.0 && line.right - line.left >= SHORT_LINE * self.width()
+    }
+
     /// Whether the line ends its paragraph: it stops well short of the column's right edge.
     /// The slack is a SHARE of the column, not a fixed number of points: recognised boxes vary
     /// by more than a fixed slack allows, and a fixed one makes every wrapped line look final.
@@ -577,8 +583,15 @@ fn continues(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> boo
         (Role::Heading | Role::Label, Role::Plain) => {
             capitals_word(&line.text) && !is_list_item(&prev.text) && font_agrees(prev.height(), line.height()) && close(prev, line, frame)
         }
+        // A heading line runs into the next only where it wrapped: a line that wrapped did so because
+        // the next word did not fit, so it fills most of the column; a centred line at half the column
+        // had room for that word, and the writer ended it.
         (Role::Heading | Role::Label, Role::Heading | Role::Label) => {
-            !is_list_item(&prev.text) && !is_list_item(&line.text) && font_agrees(prev.height(), line.height()) && close(prev, line, frame)
+            frame.fills(prev)
+                && !is_list_item(&prev.text)
+                && !is_list_item(&line.text)
+                && font_agrees(prev.height(), line.height())
+                && close(prev, line, frame)
         }
         _ => false,
     }
@@ -1121,6 +1134,35 @@ mod tests {
         }
         // A paragraph that opened with ordinary words has no list to continue: one paragraph.
         assert_eq!(rows("of the motion and asks the court;", "(2) of the motion", 0.0), 1);
+    }
+
+    /// Two centred heading lines are one heading only where the first wrapped, which fills most of
+    /// the column; a centred line at half the column was ended by its writer, and the line under it
+    /// is another.
+    #[test]
+    fn a_centred_line_runs_into_the_next_only_where_it_wrapped() {
+        let body = words_at(BODY_LINE, LEFT, 200.0, BODY);
+        let right = right_edge(&body);
+        // (the first line, the line under it, how many headings they make): 51 and 83 percent of the
+        // column against SHORT_LINE, 75.
+        for (first, second, headings) in
+            [("THE FIRST SECTION OF THE ESSAY", "(AND ITS PARTS)", 2), ("THE FIRST SECTION OF THE ESSAY AND ITS MANY PARTS", "AND ITS PARTS", 1)]
+        {
+            let region = region(
+                RegionKind::Text,
+                0,
+                vec![
+                    body.clone(),
+                    words_at(BODY_LINE, LEFT, 218.0, BODY),
+                    centred(first, 254.0, BODY, right),
+                    centred(second, 272.0, BODY, right),
+                    words_at(BODY_LINE, LEFT, 308.0, BODY),
+                ],
+            );
+            let paragraphs = synthesize(&[region]);
+            let found = paragraphs.iter().filter(|p| matches!(p.kind, ParagraphKind::SectionHeading { .. })).count();
+            assert_eq!(found, headings, "{first}: {paragraphs:?}");
+        }
     }
 
     /// A sentence that wrapped so a line opens with the word `Exhibit` and a letter is a line of
