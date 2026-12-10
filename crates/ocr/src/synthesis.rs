@@ -448,9 +448,10 @@ fn title_shaped(line: &Placed, frame: &Frame) -> bool {
 
 /// Whether `line` opens a paragraph by its first-line indent: it starts well to the right of the
 /// line before, which does not itself open a list item (an item's wrapped lines hang to the right
-/// of its marker).
+/// of its marker). A label and its text (`Re: ...`) hang the same way: the wrapped lines stand at
+/// the text after the label.
 fn opens_paragraph(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
-    let led_by_marker = matches!(role_of(prev, frame), Role::Numbered(_)) || marker_led(&prev.text);
+    let led_by_marker = matches!(role_of(prev, frame), Role::Numbered(_)) || marker_led(&prev.text) || label_led(&prev.text);
     !led_by_marker && line.left - prev.left >= PARAGRAPH_INDENT * line.height()
 }
 
@@ -467,6 +468,15 @@ fn marker_token(text: &str) -> Option<&str> {
 /// Whether `text` opens with a list marker: `(b)`, `iv.`, `1)`, `A.`.
 fn marker_led(text: &str) -> bool {
     marker_token(text).is_some_and(|t| (1..=4).contains(&t.chars().count()) && t.chars().all(char::is_alphanumeric))
+}
+
+/// Whether `text` opens with a label and its text: one word of letters only, ending in a colon,
+/// and more text after it on the line (`Re:`, `cc:`, `From:`). By shape, not by a list of words: the
+/// label and its text may be two pieces of a text page or one row.
+fn label_led(text: &str) -> bool {
+    let mut words = text.split_whitespace();
+    let label = words.next().and_then(|word| word.strip_suffix(':'));
+    label.is_some_and(|label| !label.is_empty() && label.chars().all(char::is_alphabetic)) && words.next().is_some()
 }
 
 /// Whether `text` is nothing but a typed list marker (`1.`, `12)`, `a.`, `(b)`, `(iv)`), which a
@@ -1225,6 +1235,40 @@ mod tests {
         )]);
         assert_eq!(after_short_last_line.len(), 2, "{after_short_last_line:?}");
         assert!(matches!(after_short_last_line[1].kind, ParagraphKind::SectionHeading { .. }), "{after_short_last_line:?}");
+    }
+
+    /// A label at the margin with its text at a tab stop hangs it as a list marker does: the wrapped
+    /// lines stand at the text, and are the paragraph's, not a first-line indent's next paragraph. A
+    /// paragraph indented on its first line, with no label, and a next line at the margin is one.
+    #[test]
+    fn a_label_and_its_text_hang_like_a_marker() {
+        let right = right_edge(&words_at(BODY_LINE, LEFT, 0.0, BODY));
+        let above = || vec![words_at(BODY_LINE, LEFT, 164.0, BODY), words_at("of the motion", LEFT, 182.0, BODY)];
+        for label in ["Re:", "RE:", "cc:", "From:"] {
+            let mut first = words_at(label, LEFT, 200.0, BODY);
+            first.extend(fitted("of the motion and asks the court to grant", LEFT + 36.0, right, 200.0));
+            let mut rows = above();
+            rows.extend([
+                first,
+                fitted("of the motion and asks the court to grant", LEFT + 36.0, right, 218.0),
+                words_at("of the motion", LEFT + 36.0, 236.0, BODY),
+            ]);
+            let paragraphs = synthesize(&[region(RegionKind::Text, 0, rows)]);
+            assert_eq!(paragraphs.len(), 2, "{label}: {paragraphs:?}");
+        }
+        let mut rows = above();
+        rows.extend([
+            fitted("of the motion and asks the court to grant", LEFT + 36.0, right, 200.0),
+            fitted("of the motion and asks the court to grant", LEFT, right, 218.0),
+        ]);
+        assert_eq!(synthesize(&[region(RegionKind::Text, 0, rows)]).len(), 2);
+        // Without a label, a line 36 right of the one before opens a paragraph.
+        let mut rows = above();
+        rows.extend([
+            fitted("of the motion and asks the court to grant", LEFT, right, 200.0),
+            fitted("of the motion and asks the court to grant", LEFT + 36.0, right, 218.0),
+        ]);
+        assert_eq!(synthesize(&[region(RegionKind::Text, 0, rows)]).len(), 3);
     }
 
     /// A sentence that wrapped so a line opens with the word `Exhibit` and a letter is a line of

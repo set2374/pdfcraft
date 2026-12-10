@@ -772,3 +772,24 @@ Root-Cause Review:
 - Fix strategy: in `continues`, where the wrap is known, a line that wrapped into a heading-shaped line, or out of one, continues the paragraph.
 - Regression test: the test above.
 - Blast radius: a capitals heading that directly follows a full, unpunctuated body line of the same height at the same edge is read as part of the paragraph. Not settled: the caption's lines are judged against the page's column (`Frame::short`), so a caption cell narrower than 0.75 of the page's column reads as short; I could not tell from the report whether the frame there is the cell. Also not settled: how lines 2 and 3 joined in the measured output, since the old arm for a heading then a body line takes only a lone capitals word; the new rule covers that direction as well. Not run here: no Rust build on this Mac.
+
+## A label and its text hang like a marker and its text: `crates/ocr/src/synthesis.rs` (opens_paragraph, label_led)
+
+Native-Code-First Review:
+- Need: a line opening with a label and a colon, then its text, treated as an item marker is: its wrapped lines at the text's edge are its own.
+- Search: crates/ocr/src/synthesis.rs (`opens_paragraph`, `marker_token`, `marker_led`, `is_item_marker`, `returns_to_hang`), crates/ocr/Cargo.toml (no new dependency).
+- Native option: `opens_paragraph` already exempts marker-led lines through one boolean; the label joins that boolean.
+- Gap: `marker_token` strips a closing `.` or `)` only, so a word ending in a colon is no marker.
+- Decision: extend: one small private function, `label_led`, by shape (one word of letters ending in a colon, with text after it on the line), read where `led_by_marker` is.
+- Duplication check: `marker_led` asks for a marker of one to four characters; this asks for a label of letters and a colon; no overlap, and no list of words.
+
+Root-Cause Review:
+- Symptom: a letter's reference line, `Re:` at the margin with its text at a tab stop, started a new paragraph at its second line, which stands under the text and not under the label.
+- Reproduction: synthesis.rs `a_label_and_its_text_hang_like_a_marker`: a label at the margin, its text 36 points to the right, a wrapped line and a last line at the text's edge: one paragraph; the same indent with no label: unchanged.
+- Source: crates/ocr/src/synthesis.rs, `opens_paragraph`: a line 1.5 line heights or more to the right of the line before opens a paragraph, except where the line before is marker-led.
+- Root cause: the hang of a label was read as a first-line indent. A label and its text at a tab stop have exactly a marker's layout (the wrapped lines stand at the text), but only a marker was exempt.
+- Evidence: geometry only: the label at 151..169, its text from 187 to 533 on the same baseline, the wrapped line at 187..530.
+- Scope: any line opening with one word of letters ending in a colon and more text on the line (`Re:`, `cc:`, `To:`, `From:`), whether a text page gives the label and the text as two pieces or one row; the text's own position is not read (no word boxes exist for a text row).
+- Fix strategy: count such a line as led the same way as a marker-led one.
+- Regression test: the test above.
+- Blast radius: a paragraph whose first line opens with a one-word colon label (`Note: ...`) and whose next line stands 1.5 line heights or more to the right of it no longer opens a paragraph. Not run here: no Rust build on this Mac.
