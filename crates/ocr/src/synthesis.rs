@@ -1617,7 +1617,7 @@ mod tests {
                     words_at("DISTRICT OF ORCHARD", LEFT, 116.0, 13.0),
                     fitted("ALDER BRIGHTON and MARCUS", LEFT + 5.0, LEFT + 200.0, 132.0),
                     fitted("PEMBROKE as Keepers of the Hall of", LEFT + 5.0, LEFT + 215.0, 148.0),
-                    words_at("CLEMENT HARROW,", LEFT + 5.0, 164.0, 13.0),
+                    words_at("CLEMENT HARROW,", LEFT + 5.0, 164.0, BODY),
                     words_at("Applicant,", LEFT + 180.0, 180.0, 13.0),
                 ],
             )];

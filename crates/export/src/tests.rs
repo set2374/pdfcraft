@@ -2278,6 +2278,37 @@ fn a_numbered_paragraph_measured_at_the_margin_is_written_at_the_margin() {
     assert!(para[..para.find("</w:pPr>").unwrap_or(para.len())].contains("<w:ind "), "{para}");
 }
 
+/// A party's name that wrapped in its cell is one paragraph of the cell: its rows, which the reader
+/// gave one paragraph (a text PDF's blocks, one per style run, or per row), are joined, and the
+/// next paragraph stays its own.
+#[test]
+fn the_rows_of_a_wrapped_caption_paragraph_are_one_paragraph_in_its_cell() {
+    let column = |text: &str, x: f64, top: f64, order: usize, paragraph: usize| Block {
+        rect: [x, 792.0 - top - 12.0, x + 150.0, 792.0 - top],
+        order,
+        paragraph: Some(paragraph),
+        ..typed_block(ParagraphKind::CaptionColumn, text, 0.0)
+    };
+    let page = typed_page(vec![
+        column("ALDER BRIGHTON and", 72.0, 113.0, 1, 1),
+        column("PEMBROKE as Keepers of the", 72.0, 128.0, 1, 1),
+        column("Hall of CLEMENT-", 72.0, 143.0, 1, 1),
+        column("HARROW,", 72.0, 158.0, 1, 1),
+        column("Applicant,", 72.0, 186.0, 2, 2),
+        column("REF ONE", 338.0, 113.0, 3, 3),
+        column("REF TWO", 338.0, 153.0, 4, 4),
+    ]);
+    let tables = docx_tables(&docx(std::slice::from_ref(&page), "Caption"));
+    assert_eq!(tables.len(), 1);
+    let cells: Vec<Vec<String>> = tables[0].rows[0]
+        .cells
+        .iter()
+        .map(|cell| cell.blocks.iter().filter_map(|b| if let craft_wordmodel::Block::Para(p) = &**b { Some(p.plain_text()) } else { None }).collect())
+        .collect();
+    assert_eq!(cells[0], ["ALDER BRIGHTON and PEMBROKE as Keepers of the Hall of CLEMENTHARROW,", "Applicant,"], "{cells:?}");
+    assert_eq!(cells[1], ["REF ONE", "REF TWO"], "{cells:?}");
+}
+
 /// A scanned caption's lines are one block each, whatever their boxes: recognised fragments of a
 /// stamp in a caption's column stand in boxes that overlap the lines above and below, and are
 /// still lines of their own, never one glued word.
