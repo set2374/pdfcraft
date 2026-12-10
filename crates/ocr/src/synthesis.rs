@@ -142,8 +142,9 @@ pub fn synthesize_with_rects(regions: &[Region]) -> Vec<(Paragraph, crate::page_
 pub fn synthesize_with_lines(regions: &[Region]) -> Vec<(Paragraph, crate::page_layout::Rect, Vec<crate::page_layout::Rect>)> {
     let mut ordered: Vec<&Region> = regions.iter().collect();
     ordered.sort_by_key(|region| region.order);
-    let lines: Vec<Vec<Placed>> = ordered.iter().map(|region| placed_lines(&region.lines)).collect();
+    let mut lines: Vec<Vec<Placed>> = ordered.iter().map(|region| placed_lines(&region.lines)).collect();
     let frame = Frame::of(&ordered, &lines);
+    mark_page_lines(&ordered, &mut lines, &frame);
     let mut builder = Builder {
         frame: &frame,
         rect: crate::page_layout::Rect::new(0.0, 0.0, 0.0, 0.0),
@@ -164,7 +165,6 @@ pub fn synthesize_with_lines(regions: &[Region]) -> Vec<(Paragraph, crate::page_
             if !pending.is_empty() {
                 builder.rect = pending_rect.take().unwrap_or(region.rect);
                 mark_blank_lines(&mut pending, &frame);
-                mark_columns(&mut pending, &frame);
                 mark_shared_edges(&mut pending, &frame);
                 builder.flowing(&pending);
                 pending.clear();
@@ -184,7 +184,6 @@ pub fn synthesize_with_lines(regions: &[Region]) -> Vec<(Paragraph, crate::page_
             builder.rect = rect;
         }
         mark_blank_lines(&mut pending, &frame);
-        mark_columns(&mut pending, &frame);
         mark_shared_edges(&mut pending, &frame);
         builder.flowing(&pending);
     }
@@ -271,6 +270,35 @@ impl Placed {
 /// The most lines [`mark_columns`] compares with each other, two at a time.
 const MAX_COLUMN_LINES: usize = 2000;
 
+/// Marks, over every line of the page in reading order (not only the flowing ones: a cell is bounded
+/// by the text of the block beside it), the column each line is set in, and, for the lines of a
+/// caption's blocks, the blank lines (the flowing lines get theirs over the flowing run). Headers
+/// and footers are no part of the page's text.
+fn mark_page_lines(ordered: &[&Region], lines: &mut [Vec<Placed>], frame: &Frame) {
+    let mut flat: Vec<Placed> = Vec::new();
+    let mut owner: Vec<(usize, usize)> = Vec::new();
+    for (at, (region, placed)) in ordered.iter().zip(lines.iter()).enumerate() {
+        if matches!(region.kind, RegionKind::Header | RegionKind::Footer) {
+            continue;
+        }
+        for (index, line) in placed.iter().enumerate() {
+            flat.push(line.clone());
+            owner.push((at, index));
+        }
+    }
+    mark_blank_lines(&mut flat, frame);
+    mark_columns(&mut flat, frame);
+    for (marked, (at, index)) in flat.iter().zip(owner) {
+        let caption = ordered.get(at).is_some_and(|region| matches!(region.kind, RegionKind::Caption | RegionKind::CaptionColumn));
+        if let Some(line) = lines.get_mut(at).and_then(|placed| placed.get_mut(index)) {
+            line.column = marked.column;
+            if caption {
+                line.blank_above = marked.blank_above;
+            }
+        }
+    }
+}
+
 /// Marks the column each line is set in. A table cell has an edge of its own, which the page's
 /// column (`Frame`) does not say: every line of a cell's wrapped name is short of the page's. The
 /// lines of one column are the lines stacked at a line spacing (a step to the nearest line below,
@@ -331,9 +359,6 @@ fn mark_columns(lines: &mut [Placed], frame: &Frame) {
     for members in columns.values().filter(|members| members.len() >= 2) {
         let column = {
             let stacked: Vec<&Placed> = members.iter().filter_map(|at| lines.get(*at)).collect();
-            let top = stacked.iter().map(|line| line.top).fold(f32::INFINITY, f32::min);
-            let bottom = stacked.iter().map(|line| line.bottom).fold(f32::NEG_INFINITY, f32::max);
-            let rightmost = stacked.iter().map(|line| line.right).fold(f32::NEG_INFINITY, f32::max);
             let lefts: Vec<f32> = stacked.iter().map(|line| line.left).collect();
             let left = shared_edge(lefts.clone(), tolerance, true).or_else(|| lefts.iter().copied().reduce(f32::min));
             let beside = lines
@@ -341,7 +366,17 @@ fn mark_columns(lines: &mut [Placed], frame: &Frame) {
                 .enumerate()
                 .filter(|(at, _)| !members.contains(at))
                 .map(|(_, line)| line)
-                .filter(|line| line.bottom.min(bottom) - line.top.max(top) > floor && line.left >= rightmost - tolerance)
+                .filter(|other| {
+                    // The text begins at or past the right end of the stack's lines on the rows it
+                    // shares: a line that crosses a gutter (a court's name over both cells) shares no
+                    // rows with the text beside the cell and takes no part in where it begins.
+                    let reach = stacked
+                        .iter()
+                        .filter(|line| other.bottom.min(line.bottom) - other.top.max(line.top) > floor)
+                        .map(|line| line.right)
+                        .fold(f32::NEG_INFINITY, f32::max);
+                    reach.is_finite() && other.left >= reach - tolerance
+                })
                 .map(|line| line.left)
                 .reduce(f32::min);
             left.zip(beside)
@@ -951,11 +986,43 @@ impl Builder<'_> {
         };
         // A block ends whatever point label came before it, even when it holds no lines.
         self.after_point_label = false;
-        // Each line of a block region is a paragraph of its own, at its own place: the lines of a
-        // caption stand in columns, and an exporter reads the columns from where its lines are.
+        if matches!(kind, RegionKind::Caption | RegionKind::CaptionColumn) {
+            self.caption_lines(block, lines);
+            return;
+        }
+        // Each line of a block region is a paragraph of its own, at its own place.
         for line in lines {
             self.rect = crate::page_layout::Rect::new(line.left, line.top, line.right, line.bottom);
             self.push(block, line.text.clone(), None, std::slice::from_ref(line));
+        }
+    }
+
+    /// Groups a caption's lines into paragraphs. The lines of a caption stand in columns, and an
+    /// exporter reads the columns from where its lines are, but a party's name wrapped in its cell is
+    /// one paragraph: a line that opens with plain text goes on with the lines that wrap into it by
+    /// the rules body text is judged by ([`continues`], against the cell's own column). A line that
+    /// opens with capitals (a court's name, a county) is a paragraph of its own: whether a line of
+    /// capitals wrapped is the question of whether the next word would have fitted.
+    fn caption_lines(&mut self, block: ParagraphKind, lines: &[Placed]) {
+        let mut start = 0usize;
+        for index in 1..=lines.len() {
+            let continued = match (lines.get(start), index.checked_sub(1).and_then(|before| lines.get(before)), lines.get(index)) {
+                (Some(first), Some(prev), Some(line)) => {
+                    matches!(role_of(first, self.frame), Role::Plain | Role::Numbered(_)) && continues(first, prev, line, self.frame)
+                }
+                _ => false,
+            };
+            if continued {
+                continue;
+            }
+            let Some(run) = lines.get(start..index) else { continue };
+            self.rect = run
+                .iter()
+                .map(|line| crate::page_layout::Rect::new(line.left, line.top, line.right, line.bottom))
+                .reduce(|a, b| a.union(b))
+                .unwrap_or(self.rect);
+            self.push(block, run_text(run), None, run);
+            start = index;
         }
     }
 
@@ -1533,6 +1600,48 @@ mod tests {
         // The same lines with nothing beside them are judged against the page: each is short.
         let alone = rows(names, false);
         assert_eq!(alone.len(), 7, "{alone:?}");
+    }
+
+    /// A caption's cell is judged by the rules body text is: a party's name wrapped in its cell is one
+    /// paragraph (the cell ends where the text beside it begins), while the lines that open with
+    /// capitals above it, a court's name and a district's, each stay a paragraph, and so does the line
+    /// set at the right. With no cell beside the name its lines are each short of the page's column.
+    #[test]
+    fn a_caption_cells_wrapped_name_is_one_paragraph() {
+        let rows = |beside: bool| {
+            let mut regions = vec![region(
+                RegionKind::Caption,
+                0,
+                vec![
+                    words_at("FIRST DIVISION OF THE REGION", LEFT, 100.0, 13.0),
+                    words_at("DISTRICT OF ORCHARD", LEFT, 116.0, 13.0),
+                    fitted("ALDER BRIGHTON and MARCUS", LEFT + 5.0, LEFT + 200.0, 132.0),
+                    fitted("PEMBROKE as Keepers of the Hall of", LEFT + 5.0, LEFT + 215.0, 148.0),
+                    words_at("CLEMENT HARROW,", LEFT + 5.0, 164.0, 13.0),
+                    words_at("Applicant,", LEFT + 180.0, 180.0, 13.0),
+                ],
+            )];
+            let mut order = 1;
+            if beside {
+                regions.push(region(
+                    RegionKind::CaptionColumn,
+                    order,
+                    vec![words_at("Ref. No. 12345", LEFT + 235.0, 132.0, 13.0), words_at("NOTICE OF THE HEARING", LEFT + 235.0, 164.0, 13.0)],
+                ));
+                order += 1;
+            }
+            let mut body: Vec<Vec<Word>> = [260.0, 276.0, 292.0].iter().map(|top| words_at(BODY_LINE, LEFT, *top, 13.0)).collect();
+            body.push(words_at("of the motion", LEFT, 308.0, 13.0));
+            regions.push(region(RegionKind::Text, order, body));
+            synthesize(&regions).into_iter().map(|p| p.text).collect::<Vec<String>>()
+        };
+        let name = "ALDER BRIGHTON and MARCUS PEMBROKE as Keepers of the Hall of CLEMENT HARROW,";
+        let texts = rows(true);
+        assert!(texts.iter().any(|t| t == name), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "FIRST DIVISION OF THE REGION") && texts.iter().any(|t| t == "DISTRICT OF ORCHARD"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "Applicant,"), "{texts:?}");
+        let alone = rows(false);
+        assert!(!alone.iter().any(|t| t == name) && alone.iter().any(|t| t == "ALDER BRIGHTON and MARCUS"), "{alone:?}");
     }
 
     /// A ragged address block alone on the page has nothing beside it: its lines are short of the
