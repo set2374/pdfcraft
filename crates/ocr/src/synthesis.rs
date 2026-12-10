@@ -1626,7 +1626,7 @@ mod tests {
                 regions.push(region(
                     RegionKind::CaptionColumn,
                     order,
-                    vec![words_at("Ref. No. 12345", LEFT + 235.0, 132.0, 13.0), words_at("NOTICE OF THE HEARING", LEFT + 235.0, 164.0, 13.0)],
+                    vec![words_at("Ref. No. 12345", LEFT + 235.0, 132.0, 13.0), words_at("NOTICE OF THE MEETING", LEFT + 235.0, 164.0, 13.0)],
                 ));
                 order += 1;
             }
