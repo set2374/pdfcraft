@@ -1693,13 +1693,15 @@ mod tests {
         // A line set right over one set centred, and one set right over a rule typed back to the margin.
         assert_eq!(count(vec![words_at("Applicant,", LEFT + 300.0, 200.0, BODY), words_at("-against-", LEFT + 150.0, 216.0, BODY)]), 3);
         assert_eq!(count(vec![words_at("Respondent.", LEFT + 300.0, 200.0, BODY), fitted("-------------X", LEFT, LEFT + 293.0, 216.0)]), 3);
+        // The lines run to the column's right edge, as the lines of a paragraph do: a line set in from both
+        // margins and short of the edge, near the column's middle, reads as a centred title.
         // A first-line indent of an inch and of half an inch, returning to the margin, is one paragraph;
         // so is a quotation's, returning to the edge its other lines share.
         let wrapped = |indent: f32, margin: f32| {
             count(vec![
-                fitted("of the motion and asks the court to grant it", LEFT + indent, right - 40.0, 200.0),
-                fitted("of the motion and asks the court to grant it", LEFT + margin, right - 40.0, 216.0),
-                fitted("of the motion and asks the court to grant it", LEFT + margin, right - 40.0, 232.0),
+                fitted("of the motion and asks the court to grant it", LEFT + indent, right, 200.0),
+                fitted("of the motion and asks the court to grant it", LEFT + margin, right, 216.0),
+                fitted("of the motion and asks the court to grant it", LEFT + margin, right, 232.0),
                 words_at("of the motion", LEFT + margin, 248.0, BODY),
             ])
         };
