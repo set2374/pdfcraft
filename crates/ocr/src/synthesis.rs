@@ -121,6 +121,12 @@ const TITLE_WORDS: usize = 14;
 /// A line that starts this many of its heights to the right of the line before it opens a
 /// paragraph (a first-line indent), unless that line opens a list item whose wrapped lines hang.
 const PARAGRAPH_INDENT: f32 = 1.5;
+
+/// A line may go left of the line before it by this many of its heights (a tab stop, about half an
+/// inch) as a return from a first-line indent wherever it lands; by more, up to [`MAX_INDENT`] (about
+/// an inch and a half), only to the column's left edge or one its following lines share.
+const MODEST_INDENT: f32 = 3.5;
+const MAX_INDENT: f32 = 8.0;
 const TITLE_WIDTH: f32 = 0.7;
 
 /// Synthesizes `regions` — one page's, or a document's in reading order — into paragraphs.
@@ -775,7 +781,7 @@ fn continues(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> boo
                 && !opens_paragraph(prev, line, frame)
                 && !opens_item(first, prev, line, frame)
                 && !returns_to_hang(first, prev, line, frame)
-                && !left_of_item(first, line, frame)
+                && !steps_left(first, prev, line, frame)
         }
         // A heading that wrapped leaves its last word alone on a line, which is no heading by
         // itself (a heading is two words or more).
@@ -813,14 +819,25 @@ fn at_right_edge(line: &Placed, frame: &Frame) -> bool {
     right - line.right <= EDGE_SHARE * frame.body_height
 }
 
-/// Whether `line` stands left of the marker that `first` opens with, and not at the column's left
-/// edge either: a marker-led paragraph's lines stand at its text's edge (hanging), at its marker's
-/// edge, or back at the column's left edge (a numbered paragraph set with its marker at a first-line
-/// indent), and none stands left of the marker anywhere else. A line that does is not the item's.
-fn left_of_item(first: &Placed, line: &Placed, frame: &Frame) -> bool {
-    let item = matches!(role_of(first, frame), Role::Numbered(_)) || marker_led(&first.text);
+/// Whether `line`, which stands left of the line before it, is no line of that paragraph. A
+/// paragraph's lines share one alignment: a left margin, with a first-line indent above it, so a line
+/// goes left of the one before it only as a return from an indent, and a return lands on an edge: a
+/// modest step (a tab stop, `MODEST_INDENT` of the body's line heights), or farther, up to
+/// `MAX_INDENT`, at the column's left edge or one the lines after it share. A line that moves left by
+/// more than that, or to no edge (a line set right above one set centred, a rule typed under a line
+/// set right), is another paragraph. A marker-led paragraph's lines also stand at its text's edge
+/// (hanging), at its marker's edge, or back at the column's left edge (a numbered paragraph set with
+/// its marker at a first-line indent), and none stands left of the marker anywhere else.
+fn steps_left(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> bool {
     let tolerance = EDGE_SHARE * frame.body_height;
-    item && first.left - line.left > tolerance && (line.left - frame.left).abs() > tolerance
+    let left = line.column.map_or(frame.left, |(left, _)| left);
+    let at_margin = (line.left - left).abs() <= tolerance || (line.left - frame.left).abs() <= tolerance;
+    let item = matches!(role_of(first, frame), Role::Numbered(_)) || marker_led(&first.text);
+    if item && first.left - line.left > tolerance && !at_margin {
+        return true;
+    }
+    let step = prev.left - line.left;
+    step > MODEST_INDENT * frame.body_height && (step > MAX_INDENT * frame.body_height || !(at_margin || line.at_neighbour_edge))
 }
 
 /// Whether `text` ends on a mark that closes a sentence or an item.
@@ -1654,6 +1671,41 @@ mod tests {
         rows.extend(address.iter().enumerate().map(|(at, text)| words_at(text, LEFT, 200.0 + 16.0 * at as f32, 13.0)));
         let paragraphs = synthesize(&[region(RegionKind::Text, 0, rows)]);
         assert_eq!(paragraphs.len(), 6, "{paragraphs:?}");
+    }
+
+    /// A paragraph's lines share one alignment, so a line goes left of the one before it only as a
+    /// return from a first-line indent: a tab stop, or farther to the column's left edge or an edge the
+    /// lines after it share. A line set right with a line under it set centred, or with a typed rule
+    /// under it that runs back to the margin from far across the column, are separate paragraphs.
+    #[test]
+    fn a_line_left_of_the_line_before_is_a_return_from_an_indent_or_another_paragraph() {
+        let above = || {
+            let mut rows: Vec<Vec<Word>> = [100.0, 116.0, 132.0].iter().map(|top| words_at(BODY_LINE, LEFT, *top, BODY)).collect();
+            rows.push(words_at("of the motion", LEFT, 148.0, BODY));
+            rows
+        };
+        let right = right_edge(&words_at(BODY_LINE, LEFT, 0.0, BODY));
+        let count = |tail: Vec<Vec<Word>>| {
+            let mut rows = above();
+            rows.extend(tail);
+            synthesize(&[region(RegionKind::Text, 0, rows)]).len()
+        };
+        // A line set right over one set centred, and one set right over a rule typed back to the margin.
+        assert_eq!(count(vec![words_at("Applicant,", LEFT + 300.0, 200.0, BODY), words_at("-against-", LEFT + 150.0, 216.0, BODY)]), 3);
+        assert_eq!(count(vec![words_at("Respondent.", LEFT + 300.0, 200.0, BODY), fitted("-------------X", LEFT, LEFT + 293.0, 216.0)]), 3);
+        // A first-line indent of an inch and of half an inch, returning to the margin, is one paragraph;
+        // so is a quotation's, returning to the edge its other lines share.
+        let wrapped = |indent: f32, margin: f32| {
+            count(vec![
+                fitted("of the motion and asks the court to grant it", LEFT + indent, right - 40.0, 200.0),
+                fitted("of the motion and asks the court to grant it", LEFT + margin, right - 40.0, 216.0),
+                fitted("of the motion and asks the court to grant it", LEFT + margin, right - 40.0, 232.0),
+                words_at("of the motion", LEFT + margin, 248.0, BODY),
+            ])
+        };
+        assert_eq!(wrapped(72.0, 0.0), 2);
+        assert_eq!(wrapped(36.0, 0.0), 2);
+        assert_eq!(wrapped(108.0, 72.0), 2);
     }
 
     /// A sentence that wrapped so a line opens with the word `Exhibit` and a letter is a line of
