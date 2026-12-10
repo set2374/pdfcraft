@@ -163,6 +163,7 @@ pub fn synthesize_with_lines(regions: &[Region]) -> Vec<(Paragraph, crate::page_
         if block_kind(region.kind).is_some() {
             if !pending.is_empty() {
                 builder.rect = pending_rect.take().unwrap_or(region.rect);
+                mark_blank_lines(&mut pending, &frame);
                 mark_shared_edges(&mut pending, &frame);
                 builder.flowing(&pending);
                 pending.clear();
@@ -181,6 +182,7 @@ pub fn synthesize_with_lines(regions: &[Region]) -> Vec<(Paragraph, crate::page_
         if let Some(rect) = pending_rect {
             builder.rect = rect;
         }
+        mark_blank_lines(&mut pending, &frame);
         mark_shared_edges(&mut pending, &frame);
         builder.flowing(&pending);
     }
@@ -208,6 +210,10 @@ struct Placed {
     all_bold: bool,
     /// Whether any word of the line that has a letter or a digit is set in bold.
     any_bold: bool,
+    /// Whether the line stands further below the line before it in the list than the lines around
+    /// them stand from each other: space was left there (a blank line, space after a paragraph).
+    /// Known only once the lines it stands among are (see [`mark_blank_lines`]); false until then.
+    blank_above: bool,
 }
 
 impl Placed {
@@ -229,6 +235,7 @@ impl Placed {
             at_neighbour_edge: false,
             all_bold,
             any_bold,
+            blank_above: false,
         };
         for word in &line.words {
             let [left, top, right, bottom] = word.rect;
@@ -249,6 +256,36 @@ impl Placed {
 
     fn centre(&self) -> f32 {
         (self.left + self.right) / 2.0
+    }
+}
+
+/// Marks the lines that stand a blank line below the line before them. A line spacing is the
+/// distance between neighbouring lines of one paragraph, and a paragraph that is set apart has more
+/// than that between its last line and the next one's first: more than [`PITCH_SHARE`] times the
+/// steps on either side of it (their mean), measured between the lines' middles as `close` measures
+/// a line's place. The reference is local, the lines around the step, and not the page's one pitch:
+/// a page that sets a single-spaced block among double-spaced text has no one line spacing. A step
+/// with no step beside it to compare with is never a blank line. Where a line's box is taller than
+/// its type the gap between boxes is smaller than the space left, so the gap is no evidence; the
+/// step is.
+fn mark_blank_lines(lines: &mut [Placed], frame: &Frame) {
+    let middle = |line: &Placed| (line.top + line.bottom) / 2.0;
+    let floor = 0.5 * frame.body_height;
+    // The step down from the line before `at` to the line `at`; none for two rows on one baseline.
+    let step = |at: usize| -> Option<f32> {
+        let (above, below) = (lines.get(at.checked_sub(1)?)?, lines.get(at)?);
+        let down = middle(below) - middle(above);
+        (down.is_finite() && down > floor).then_some(down)
+    };
+    let blank: Vec<bool> = (0..lines.len())
+        .map(|at| {
+            let Some(own) = step(at) else { return false };
+            let around: Vec<f32> = [at.checked_sub(1).and_then(&step), step(at + 1)].into_iter().flatten().collect();
+            !around.is_empty() && own > PITCH_SHARE * (around.iter().sum::<f32>() / around.len() as f32)
+        })
+        .collect();
+    for (line, blank) in lines.iter_mut().zip(blank) {
+        line.blank_above = blank;
     }
 }
 
@@ -661,7 +698,9 @@ fn close(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
     // height says nothing of how far down it is.
     let middle = |l: &Placed| (l.top + l.bottom) / 2.0;
     let below = middle(line) - middle(prev) > 0.5 * frame.body_height;
-    height > 0.0 && below && gap >= -height && (gap <= LINE_GAP * height || at_pitch)
+    // Not a blank line: where space was left between them, the lines are a paragraph apart however
+    // little of it the boxes show.
+    height > 0.0 && below && !line.blank_above && gap >= -height && (gap <= LINE_GAP * height || at_pitch)
 }
 
 /// Whether two line heights are one font's: within 5 % of their mean.
@@ -1317,6 +1356,30 @@ mod tests {
             words_at("of the motion", LEFT, 236.0, BODY),
         ];
         assert_eq!(count(numbered), 2);
+    }
+
+    /// Lines at `tops`, 13 tall (a text line's box is taller than the leading of single-spaced type),
+    /// each `BODY_LINE` but the last, which is short.
+    fn spaced_lines(tops: &[f32]) -> Vec<Vec<Word>> {
+        let last = tops.len().saturating_sub(1);
+        tops.iter().enumerate().map(|(at, top)| words_at(if at == last { "of the motion" } else { BODY_LINE }, LEFT, *top, 13.0)).collect()
+    }
+
+    /// Space left between two lines (a blank line, space after a paragraph) sets them a paragraph
+    /// apart even where the boxes' gap is under 1.2 line heights; the line spacing around it is the
+    /// reference, so a double-spaced body, whose steps are all equal, is one paragraph, and a
+    /// single-spaced block among double-spaced lines is judged by the lines around it.
+    #[test]
+    fn space_left_between_lines_is_a_paragraph_apart() {
+        let count = |tops: &[f32]| synthesize(&[region(RegionKind::Text, 0, spaced_lines(tops))]).len();
+        // Single spaced at 16, then 10 of space after the third line: gap 13 under 15.6 (1.2 x 13).
+        assert_eq!(count(&[200.0, 216.0, 232.0, 258.0, 274.0]), 2);
+        // Lines at a steady pitch of 16 are one paragraph, at 32 (double spaced) too.
+        assert_eq!(count(&[200.0, 216.0, 232.0, 248.0, 264.0]), 1);
+        assert_eq!(count(&[200.0, 232.0, 264.0, 296.0, 328.0]), 1);
+        // A single-spaced block over a double-spaced body: the step between them is more than
+        // the lines on either side stand apart, so they are two paragraphs, and the body is one.
+        assert_eq!(count(&[150.0, 166.0, 208.0, 240.0, 272.0, 304.0]), 2);
     }
 
     /// A sentence that wrapped so a line opens with the word `Exhibit` and a letter is a line of
