@@ -793,3 +793,24 @@ Root-Cause Review:
 - Fix strategy: count such a line as led the same way as a marker-led one.
 - Regression test: the test above.
 - Blast radius: a paragraph whose first line opens with a one-word colon label (`Note: ...`) and whose next line stands 1.5 line heights or more to the right of it no longer opens a paragraph. Not run here: no Rust build on this Mac.
+
+## A line left of an item's marker is not the item's: `crates/ocr/src/synthesis.rs` (continues, left_of_item)
+
+Native-Code-First Review:
+- Need: a line that stands left of the marker the paragraph opened with taken for another paragraph, where the item was a single line.
+- Search: crates/ocr/src/synthesis.rs (`returns_to_hang`, `continues`, `opens_paragraph`, `marker_led`, `Role::Numbered`, `EDGE_SHARE`, and `at_right_edge` factored out of `opens_item`), crates/engine/src/tests.rs (`a_paragraph_the_page_cut_into_text_objects_is_one_word_paragraph`, a numbered paragraph with an indented first line whose wrapped lines return to the margin), crates/ocr/Cargo.toml (no new dependency).
+- Native option: `marker_led`, `Role::Numbered` and the edge tolerance, as `opens_paragraph` and `returns_to_hang` already use them.
+- Gap: `returns_to_hang` needs a wrapped line at the text's edge, which a single-line item does not have, and nothing says a line left of a marker is outside its item.
+- Decision: extend: one small function, `left_of_item`, a condition in the (`Plain`|`Numbered`, `Plain`) arm; `at_right_edge` is the edge test `opens_item` already made, named once.
+- Duplication check: `returns_to_hang` is the other half of the same fact (a hang ends where a line comes back to the marker); this is for the line that stands left of it.
+
+Root-Cause Review:
+- Symptom: after a list item set on a single line (`d. ...`, 144..512, ending in a full stop), the next line (108..445), a separate paragraph in the original, was joined to the item.
+- Reproduction: synthesis.rs `a_line_left_of_a_single_line_items_marker_is_not_the_items`: an item line at an indent ending a sentence 30 short of the edge, then a line at the margin: two paragraphs; the same first line with no marker: one; an item line that ends no sentence: one.
+- Source: crates/ocr/src/synthesis.rs, `continues`: the (`Plain`, `Plain`) arm took the next line for the item's wrap; 512 is not short, the line is close, and `returns_to_hang` fires only after a wrapped line.
+- Root cause: the arm knew where an item's lines stand only after a wrapped line. An item's lines stand at its marker or to the right of it (at its text); none stands left of it. The line left of the marker was taken for the item's wrap because nothing compared it with the marker's edge.
+- Evidence: geometry only: item at 144..512 (the column ends at 540, 28 short), next line from 108, 36 left of the marker, at the page's pitch and height.
+- Scope: a paragraph whose first line is marker-led (`Role::Numbered` or `marker_led`) and a following line more than the edge tolerance left of it, after a line that ends a sentence and does not stand at the column's right edge. Departure from the first statement of the rule, which was any such line: a numbered paragraph with an indented first line, whose wrapped lines return to the margin, is one paragraph (engine test above), and its first line stands left of the margin's own marker the same way; the line that tells them apart is the one before, which a wrapped line leaves unended at the edge or mid-sentence, and an item's line ends on a sentence mark short of the edge.
+- Fix strategy: in `continues`, refuse a line left of the paragraph's marker when the line before was ended by its writer (a sentence mark, short of the edge).
+- Regression test: the test above; the engine numbered-paragraph test keeps passing (its first line ends in a letter).
+- Blast radius: a numbered paragraph with an indented first line that has a wrapped line ending in a sentence mark more than the edge tolerance short of the edge, followed by a line at the margin, splits there (a ragged line that happens to end a sentence). Not run here: no Rust build on this Mac.

@@ -522,7 +522,7 @@ fn opens_item(first: &Placed, prev_line: &Placed, line: &Placed, frame: &Frame) 
     // an upper case one is an initial.
     let lower = one_letter && token.chars().all(char::is_lowercase);
     let letter = (bracketed && (one_letter || is_roman_number(token))) || lower;
-    let wrapped = frame.right - prev_line.right <= EDGE_SHARE * frame.body_height;
+    let wrapped = at_right_edge(prev_line, frame);
     ended && (!wrapped || follows_marker(&first.text, text)) && (numeral || letter)
 }
 
@@ -602,6 +602,7 @@ fn continues(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> boo
                 && !opens_paragraph(prev, line, frame)
                 && !opens_item(first, prev, line, frame)
                 && !returns_to_hang(first, prev, line, frame)
+                && !left_of_item(first, prev, line, frame)
         }
         // A heading that wrapped leaves its last word alone on a line, which is no heading by
         // itself (a heading is two words or more).
@@ -630,6 +631,24 @@ fn wrapped_into(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
         && font_agrees(prev.height(), line.height())
         && (line.left - prev.left).abs() <= EDGE_SHARE * frame.body_height
         && close(prev, line, frame)
+}
+
+/// Whether the line stands at the column's right edge, within the tolerance the page's column edges
+/// use: a line that could not have run on, which a wrapped line does and an ended one does not.
+fn at_right_edge(line: &Placed, frame: &Frame) -> bool {
+    frame.right - line.right <= EDGE_SHARE * frame.body_height
+}
+
+/// Whether `line` stands left of the marker that `first` opens with, after a line the writer ended:
+/// a list item's lines stand at its marker or right of it (at its text), none left of it, so the
+/// line is not the item's. A line of a paragraph without a marker may stand left of its first line
+/// (that is its wrap), and an item's first line that wraps is judged by where its line ends: a line
+/// at the column's edge, or one that ends no sentence, may be wrapped into the margin as a numbered
+/// paragraph with an indented first line is, so only a line that ended on a sentence mark short of
+/// the edge counts.
+fn left_of_item(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> bool {
+    let item = matches!(role_of(first, frame), Role::Numbered(_)) || marker_led(&first.text);
+    item && first.left - line.left > EDGE_SHARE * frame.body_height && ends_sentence(&prev.text) && !at_right_edge(prev, frame)
 }
 
 /// Whether `text` ends on a mark that closes a sentence or an item.
@@ -1269,6 +1288,25 @@ mod tests {
             fitted("of the motion and asks the court to grant", LEFT + 36.0, right, 218.0),
         ]);
         assert_eq!(synthesize(&[region(RegionKind::Text, 0, rows)]).len(), 3);
+    }
+
+    /// A line that stands left of a list item's marker, after an item line that ended a sentence short
+    /// of the edge, is not the item's: an item's lines stand at its marker or right of it. A paragraph
+    /// with no marker, indented on its first line, takes a next line at the margin as its own.
+    #[test]
+    fn a_line_left_of_a_single_line_items_marker_is_not_the_items() {
+        let right = right_edge(&words_at(BODY_LINE, LEFT, 0.0, BODY));
+        let above = || vec![words_at(BODY_LINE, LEFT, 164.0, BODY), words_at("of the motion", LEFT, 182.0, BODY)];
+        // The first line stops 30 short of the edge (against 6) and past SHORT_LINE of the column.
+        let after = |first: &str| {
+            let mut rows = above();
+            rows.extend([fitted(first, LEFT + 36.0, right - 30.0, 200.0), words_at("I submit the motion and the court", LEFT, 218.0, BODY)]);
+            synthesize(&[region(RegionKind::Text, 0, rows)]).len()
+        };
+        assert_eq!(after("d. of the motion and asks the court to grant it."), 3);
+        assert_eq!(after("of the motion and asks the court to grant it."), 2);
+        // An item's first line that ends no sentence is the start of a wrapped paragraph.
+        assert_eq!(after("d. of the motion and asks the court to grant it and"), 2);
     }
 
     /// A sentence that wrapped so a line opens with the word `Exhibit` and a letter is a line of
