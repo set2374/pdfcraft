@@ -1752,15 +1752,15 @@ mod tests {
         // word of six or more letters follows each.
         let name = vec![
             fitted("ROSALIND TEMPLE and MARTIN MERIDIAN as", LEFT, LEFT + 250.0, 200.0),
-            fitted("TRUSTEES of the Hall of JULIAN THORNE,", LEFT, LEFT + 257.0, 216.0),
+            fitted("TRUSTEES of the Estate of JULIAN THORNE,", LEFT, LEFT + 257.0, 216.0),
             words_at("DOUGLAS THORNE,", LEFT, 232.0, BODY),
             words_at("Ref. No. 12345", LEFT + 292.0, 200.0, BODY),
-            words_at("NOTICE OF THE MEETING", LEFT + 292.0, 216.0, BODY),
+            words_at("NOTICE OF THE HEARING", LEFT + 292.0, 216.0, BODY),
         ];
         let mut rows = above();
         rows.extend(name);
         let texts: Vec<String> = synthesize(&[region(RegionKind::Text, 0, rows)]).into_iter().map(|p| p.text).collect();
-        let joined = "ROSALIND TEMPLE and MARTIN MERIDIAN as TRUSTEES of the Hall of JULIAN THORNE, DOUGLAS THORNE,";
+        let joined = "ROSALIND TEMPLE and MARTIN MERIDIAN as TRUSTEES of the Estate of JULIAN THORNE, DOUGLAS THORNE,";
         assert!(texts.iter().any(|text| text == joined), "{texts:?}");
     }
 
