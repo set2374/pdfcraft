@@ -913,3 +913,10 @@ Root-Cause Review:
 - Fix strategy: put the invariant where lines are grouped: let `steps_left`, the one rule for a line left of the line before, take both the item case and the first-line indent case, instead of a rule that names the failed pair.
 - Regression test: the test above, `a_line_left_of_an_items_marker_and_off_the_margin_is_not_the_items` (the item case, unchanged) and the engine's numbered-paragraph tests, whose wrapped lines return to the margin.
 - Blast radius: a paragraph whose first line is indented more than a tab stop and whose wrapped lines return anywhere but the margin or an edge their followers share splits there; a ragged block set with lines further left each time (a signature block set right-aligned by rows) reads as one paragraph a line. Not run here: no Rust build on this Mac.
+
+## Tried and reverted: a line ended where the next word would have fitted (round 11)
+
+- Idea: replace the share-of-the-column test (`frame.short`) with the question a wrap actually answers, whether the next line's first word would have fitted in the room left, estimating that word from the line before's average advance per character.
+- Measured on five Word-made papers against the round 10 tip (0 cut paragraphs, 11 joined): 1 cut and 9 joined after three iterations (a stack's shared right edge had to reach the lines; the estimate's error, measured on 450 invented wrapped lines, ran to about one line height and the margin was widened to that).
+- Why reverted: the remaining cut (a signature line 26.3 points short, whose next word measured 26.7 points and was estimated at 34.8) is refused by `continues` for a reason the trace could not find, and the net gain (one error) did not justify about 150 lines of estimation and edge-finding whose decisions sit within the estimator's error on real lines. Commits 20aac0101, 318262e7e, a4e2bed64 and 5ec63b23f are reverted; the tree equals bfdeea99c.
+- What would make it sound: word boxes on text pages (the edit crate's glyph positions), so the next word's width is measured, not estimated.
