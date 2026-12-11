@@ -8044,12 +8044,12 @@ fn actions_fail_when_hidden_information_could_not_be_removed() {
 fn a_double_spaced_ocr_layer_is_paragraphs_not_lines() {
     let words = ["the", "court", "shall", "hereby", "order", "that", "the", "matter", "proceed", "to", "trial", "upon", "notice", "of", "motion"];
     for pitch in [18.0, 28.0, 40.0] {
-        // Two paragraphs of three full lines and a short one, the sizes alternating (by a tenth of a point,
-        // so the lines end at one edge, as a paragraph's do) so every line is a block of its own.
+        // Two paragraphs of three full lines and a short one, the sizes alternating so every line
+        // is a block of its own.
         let mut content = String::new();
         for row in 0..8 {
             let text = if row % 4 == 3 { words[..3].join(" ") } else { words.join(" ") };
-            let (size, y) = (if row % 2 == 0 { 10.0 } else { 10.1 }, 700.0 - pitch * f64::from(row));
+            let (size, y) = (if row % 2 == 0 { 10 } else { 11 }, 700.0 - pitch * f64::from(row));
             content.push_str(&format!("BT /F1 {size} Tf 3 Tr 72 {y} Td ({text}) Tj ET\n"));
         }
         let pdf = pdfcraft_testkit::Pdf::new()
@@ -16329,7 +16329,7 @@ fn a_paragraph_the_page_cut_into_text_objects_is_one_word_paragraph() {
     let items: Vec<&str> = paragraphs.iter().filter(|(item, _, _)| *item).map(|(_, text, _)| text.trim()).collect();
     let wanted: Vec<String> = numbered.iter().map(|rows| rows.join(" ")).collect();
     assert_eq!(items, wanted, "three numbered paragraphs, each its own text: {paragraphs:?}");
-    for (indent, chars) in [(108.0, 55), (144.0, 50)] {
+    for (indent, chars) in [(108.0, 47), (144.0, 50)] {
         let mut lines = Vec::new();
         let mut wanted = Vec::new();
         let mut top = 150.0;

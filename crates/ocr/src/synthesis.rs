@@ -227,10 +227,6 @@ struct Placed {
     /// stands among are (see [`mark_columns`]); `None` until then, and for a line alone or in a
     /// block with nothing beside it, which are judged against the page's column.
     column: Option<(f32, f32)>,
-    /// The right edge three lines or more of the stack the line stands in end at (a block set in from
-    /// the page's column, a justified paragraph): the measure its wrapped lines are set to where no
-    /// text beside it bounds a column. `None` for a line alone, a pair and a ragged block.
-    stack_right: Option<f32>,
 }
 
 impl Placed {
@@ -254,7 +250,6 @@ impl Placed {
             any_bold,
             blank_above: false,
             column: None,
-            stack_right: None,
         };
         for word in &line.words {
             let [left, top, right, bottom] = word.rect;
@@ -392,13 +387,9 @@ fn mark_columns(lines: &mut [Placed], frame: &Frame) {
                 .reduce(f32::min);
             left.zip(beside)
         };
-        let stack_right = (members.len() >= 3)
-            .then(|| three_share(members.iter().filter_map(|at| lines.get(*at)).map(|line| line.right).collect(), tolerance))
-            .flatten();
         for at in members {
             if let Some(line) = lines.get_mut(*at) {
                 line.column = column;
-                line.stack_right = stack_right;
             }
         }
     }
@@ -563,13 +554,6 @@ fn shared_edge(mut edges: Vec<f32>, tolerance: f32, lowest: bool) -> Option<f32>
     edges.iter().zip(edges.iter().skip(1)).find(|(edge, next)| (**next - **edge).abs() <= tolerance).map(|(edge, _)| *edge)
 }
 
-/// The outermost edge that three of `edges` stand at, within `tolerance`: the measure a block's
-/// lines are set to, which two lines may reach by chance and three do not; none for fewer.
-fn three_share(mut edges: Vec<f32>, tolerance: f32) -> Option<f32> {
-    edges.sort_by(|a, b| b.total_cmp(a));
-    edges.windows(3).find(|window| matches!(window, [first, _, last] if first - last <= tolerance)).and_then(|window| window.first().copied())
-}
-
 /// The middle of `values` (the mean of the two middles for an even count); 0.0 for none.
 fn median(values: &[f32]) -> f32 {
     let mut sorted = values.to_vec();
@@ -684,12 +668,14 @@ pub fn is_item_marker(text: &str) -> bool {
 /// Whether `text`, the line after `prev`, opens a list item by a typed marker no sentence starts with: a number (`(3)`,
 /// `3)`, `3.`), or a letter or roman numeral in brackets or before a `)` (`(c)`, `d)`, `(iv)`), and `prev` ends an item (a `;`, `:` or full stop that ends a sentence, or `and` or `or`). A
 /// upper case letter before a full stop (`J.`) or a short word (`Dr.`) is the start of a name, not an item.
-/// A line ends its item only where the writer broke it: a line the next line's first word would not
-/// have fitted on wrapped, the writer did not end it there, so it ends nothing whatever its last
-/// character is ([`room_for_next_word`]). Where the paragraph opened with a marker and this line
-/// opens with the one that follows it, the writer is setting the next member of the list the
-/// paragraph opened, so the line ended its item even at the edge (an item can fill its last line or
-/// overrun it). A bullet
+/// A line ends its item only where the writer broke it: a line that runs to the column's right edge
+/// wrapped, the writer did not end it there, so it ends nothing whatever its last character is. The
+/// edge is the tolerance the page's column edges are (`EDGE_SHARE` of the body's line height); the
+/// edit crate's `break_gap` (text_regions/grouping.rs) takes a row that reaches the paragraph's right
+/// edge for a wrap by the same rule, and it needs no word widths, so it holds for text rows as well
+/// as recognised words. Where the paragraph opened with a marker and this line opens with the one
+/// that follows it, the writer is setting the next member of the list the paragraph opened, so the
+/// line ended its item even at the edge (an item can fill its last line or overrun it). A bullet
 /// never continues a sentence, so it opens an item wherever the line before it ends.
 fn opens_item(first: &Placed, prev_line: &Placed, line: &Placed, frame: &Frame) -> bool {
     let (prev, text) = (prev_line.text.as_str(), line.text.as_str());
@@ -712,7 +698,7 @@ fn opens_item(first: &Placed, prev_line: &Placed, line: &Placed, frame: &Frame) 
     // an upper case one is an initial.
     let lower = one_letter && token.chars().all(char::is_lowercase);
     let letter = (bracketed && (one_letter || is_roman_number(token))) || lower;
-    let wrapped = !room_for_next_word(prev_line, line, frame);
+    let wrapped = at_right_edge(prev_line, frame);
     ended && (!wrapped || follows_marker(&first.text, text)) && (numeral || letter)
 }
 
@@ -790,7 +776,7 @@ fn continues(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> boo
     }
     match (prev_role, line_role) {
         (Role::Numbered(_) | Role::Plain, Role::Plain) => {
-            !ended(prev, line, frame)
+            !frame.short(prev)
                 && close(prev, line, frame)
                 && !opens_paragraph(prev, line, frame)
                 && !opens_item(first, prev, line, frame)
@@ -819,36 +805,18 @@ fn continues(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> boo
 /// Whether `line` is where `prev` wrapped to: `prev` fills the column, ends no sentence, and `line`
 /// is the next line down in the same font and at the same left edge.
 fn wrapped_into(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
-    !ended(prev, line, frame)
+    !frame.short(prev)
         && !ends_sentence(&prev.text)
         && font_agrees(prev.height(), line.height())
         && (line.left - prev.left).abs() <= EDGE_SHARE * frame.body_height
         && close(prev, line, frame)
 }
 
-/// Whether the first word of `line` would have fitted on the end of `prev`: a line wraps only because
-/// the next word did not fit, so a line it would have fitted on was ended by its writer, wherever the
-/// line stops. The word's width is estimated from the line before's own average advance per
-/// character (its width over its characters, spaces included), one space and the edge tolerance (the
-/// estimate's resolution, about one letter) more than the word; the room is what is left between
-/// the line's right end and the right edge of the column it is set in: the column bounded by the text
-/// beside it, else the edge three lines of its stack end at, else the page's. Text rows carry no
-/// word boxes, and recognised lines carry their text, so this holds for both.
-fn room_for_next_word(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
-    let width = prev.right - prev.left;
-    let (chars, word) = (prev.text.chars().count(), line.text.split_whitespace().next().map_or(0, |word| word.chars().count()));
-    if chars == 0 || word == 0 || !width.is_finite() || width <= 0.0 {
-        return false;
-    }
-    let right = prev.column.map(|(_, right)| right).or(prev.stack_right).unwrap_or(frame.right);
-    right - prev.right >= (word as f32 + 1.0) * width / chars as f32 + EDGE_SHARE * frame.body_height
-}
-
-/// Whether the line before `line` ended: it stops well short of its column ([`Frame::short`]), or
-/// the first word of `line` would have fitted on its end ([`room_for_next_word`]), which the share
-/// of the column a line fills only proxies for.
-fn ended(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
-    frame.short(prev) || room_for_next_word(prev, line, frame)
+/// Whether the line stands at the column's right edge, within the tolerance the page's column edges
+/// use: a line that could not have run on, which a wrapped line does and an ended one does not.
+fn at_right_edge(line: &Placed, frame: &Frame) -> bool {
+    let right = line.column.map_or(frame.right, |(_, right)| right);
+    right - line.right <= EDGE_SHARE * frame.body_height
 }
 
 /// Whether `line`, which stands left of the line before it, is no line of that paragraph. A
@@ -1354,44 +1322,37 @@ mod tests {
         for start in ["Dr.", "J.", "(2021)", "(a name)", "a."] {
             assert_eq!(wrapped(start), 1, "{start}");
         }
-        // A bracketed number after a word that leaves the sentence open goes on with it where the line
-        // before wrapped (it runs to the edge, so the number would not have fitted); after the end of an
-        // item (`; and`) that stops partway, with room for it, it opens the next.
-        let top = |line: &str, top: f32| words_at(line, LEFT, top, BODY);
+        // A bracketed number after a word that leaves the sentence open goes on with it; after the
+        // end of an item (`; and`) it opens the next.
         let after = |end: &str, start: &str| {
+            let top = |line: &str, top: f32| words_at(line, LEFT, top, BODY);
             let mut rows = wide_lines(164.0);
             rows.extend([top(&format!("{BODY_LINE} {end}"), 200.0), top(&format!("{start} days said so the item ran on and on and on"), 218.0)]);
             synthesize(&[region(RegionKind::Text, 0, rows)]).len()
         };
-        // The line before is the widest on the page, so it runs to the edge and wrapped.
-        let wrapped_before = |end: &str, start: &str| {
-            let rows = vec![top(&format!("{BODY_LINE} {end}"), 200.0), top(&format!("{start} days said so the item ran on and on and on"), 218.0)];
-            synthesize(&[region(RegionKind::Text, 0, rows)]).len()
-        };
-        assert_eq!(wrapped_before("thirty", "(30)"), 1);
-        assert_eq!(wrapped_before("one", "(1)"), 1);
+        assert_eq!(after("thirty", "(30)"), 1);
+        assert_eq!(after("one", "(1)"), 1);
         assert_eq!(after("; and", "(3)"), 2);
         assert_eq!(after("or", "(b)"), 2);
         assert_eq!(after("filed:", "(1)"), 2);
         // A lower case letter and a full stop open an item after one that ended, an initial does not,
         // and a bullet opens one after anything.
         assert_eq!(after("; and", "b."), 2);
-        assert_eq!(wrapped_before("filed by;", "J."), 1);
+        assert_eq!(after("filed by;", "J."), 1);
         assert_eq!(after("thirty", "\u{2022}"), 2);
         assert_eq!(after("thirty", "\u{F0B7}"), 2);
         // A full stop after an abbreviation that names the number after it ends no item: that number
-        // is the one it names, even alone on a line (the line before runs to the edge). After a
-        // sentence's end that stops partway it opens the next item.
-        let lone = |end: &str, wide: bool| {
-            let mut rows = if wide { wide_lines(164.0) } else { Vec::new() };
+        // is the one it names, even alone on a line. After a sentence's end it opens the next item.
+        let lone = |end: &str| {
+            let mut rows = wide_lines(164.0);
             rows.extend([words_at(&format!("{BODY_LINE} {end}"), LEFT, 200.0, BODY), words_at("2.", LEFT, 218.0, BODY)]);
             synthesize(&[region(RegionKind::Text, 0, rows)]).len()
         };
         for end in ["Action No.", "Index Nos.", "Vol.", "at p.", "at pp.", "para.", "Art.", "(No."] {
-            assert_eq!(lone(end, false), 1, "{end}");
+            assert_eq!(lone(end), 1, "{end}");
         }
         for end in ["filed.", "denied.", "a motion.", "; and", "filed:"] {
-            assert_eq!(lone(end, true), 2, "{end}");
+            assert_eq!(lone(end), 2, "{end}");
         }
     }
 
@@ -1459,8 +1420,7 @@ mod tests {
             }
         }
         // A paragraph that opened with ordinary words has no list to continue: one paragraph.
-        // (The item above it stops partway, so it ended the paragraph before: two, not one.)
-        assert_eq!(rows("of the motion and asks the court;", "(2) of the motion", 0.0), 2);
+        assert_eq!(rows("of the motion and asks the court;", "(2) of the motion", 0.0), 1);
     }
 
     /// A heading keeps one case style across a line break: a line of capitals followed by a line in
@@ -1576,7 +1536,7 @@ mod tests {
         };
         // A single-line item at 72 in from the margin, then a line at 36 in: neither the margin, the
         // marker nor the text.
-        let item = |marker: &str| fitted(&format!("{marker} {text}"), LEFT + 72.0, right, 200.0);
+        let item = |marker: &str| fitted(&format!("{marker} {text}"), LEFT + 72.0, right - 30.0, 200.0);
         let next = || words_at("I submit the motion and the court", LEFT + 36.0, 218.0, BODY);
         assert_eq!(count(vec![item("d."), next()]), 3);
         assert_eq!(count(vec![item(""), next()]), 2, "no marker: the wrap of an indented first line");
@@ -1711,57 +1671,6 @@ mod tests {
         rows.extend(address.iter().enumerate().map(|(at, text)| words_at(text, LEFT, 200.0 + 16.0 * at as f32, 13.0)));
         let paragraphs = synthesize(&[region(RegionKind::Text, 0, rows)]);
         assert_eq!(paragraphs.len(), 6, "{paragraphs:?}");
-    }
-
-    /// A line wraps only because the next word did not fit, so one the next line's first word would
-    /// have fitted on was ended by its writer, wherever it stops: lines of an address at 85 to 95 percent
-    /// of the column, each followed by a short word, are a paragraph each. The room left after a
-    /// wrapped line is narrower than the next word, so a ragged paragraph's lines are one, and a name
-    /// in a cell, 42 points short of the text beside it with a six letter word next, is one.
-    #[test]
-    fn a_line_ends_where_the_next_word_would_have_fitted() {
-        let right = right_edge(&words_at(BODY_LINE, LEFT, 0.0, BODY));
-        let above = || {
-            let mut rows: Vec<Vec<Word>> = [100.0, 116.0, 132.0].iter().map(|top| words_at(BODY_LINE, LEFT, *top, BODY)).collect();
-            rows.push(words_at("of the motion", LEFT, 148.0, BODY));
-            rows
-        };
-        let count = |tail: Vec<Vec<Word>>| {
-            let mut rows = above();
-            rows.extend(tail);
-            synthesize(&[region(RegionKind::Text, 0, rows)]).len()
-        };
-        // Each address line is past three quarters of the column (so not short), has 62, 47 and 40 points
-        // of room, and the next line opens with a word of one or two letters.
-        let address = vec![
-            fitted("Marlowe Brookfield Supply Company", LEFT, right - 62.0, 200.0),
-            fitted("NY 11556 United States Annex", LEFT, right - 47.0, 216.0),
-            fitted("Fx 555 0100 and then more here", LEFT, right - 40.0, 232.0),
-            words_at("A", LEFT, 248.0, BODY),
-        ];
-        assert_eq!(count(address), 5);
-        // Lines that wrap run to within a word of the edge: the next word is wider than the room.
-        let ragged = vec![
-            fitted("Plaintiff submits this memorandum of law in", LEFT, right - 8.0, 200.0),
-            fitted("support of the motion and asks the Court to", LEFT, right - 3.0, 216.0),
-            fitted("grant the relief it seeks and for such", LEFT, right - 12.0, 232.0),
-            words_at("other relief.", LEFT, 248.0, BODY),
-        ];
-        assert_eq!(count(ragged), 2);
-        // A name wrapped in a cell: lines end 35 to 42 points short of the text beside the cell, and a
-        // word of six or more letters follows each.
-        let name = vec![
-            fitted("ROSALIND TEMPLE and MARTIN MERIDIAN as", LEFT, LEFT + 250.0, 200.0),
-            fitted("TRUSTEES of the Estate of JULIAN THORNE,", LEFT, LEFT + 257.0, 216.0),
-            words_at("DOUGLAS THORNE,", LEFT, 232.0, BODY),
-            words_at("Ref. No. 12345", LEFT + 292.0, 200.0, BODY),
-            words_at("NOTICE OF THE HEARING", LEFT + 292.0, 216.0, BODY),
-        ];
-        let mut rows = above();
-        rows.extend(name);
-        let texts: Vec<String> = synthesize(&[region(RegionKind::Text, 0, rows)]).into_iter().map(|p| p.text).collect();
-        let joined = "ROSALIND TEMPLE and MARTIN MERIDIAN as TRUSTEES of the Estate of JULIAN THORNE, DOUGLAS THORNE,";
-        assert!(texts.iter().any(|text| text == joined), "{texts:?}");
     }
 
     /// A paragraph's lines share one alignment, so a line goes left of the one before it only as a
@@ -2037,15 +1946,12 @@ mod tests {
     fn paragraphs_follow_the_pages_own_line_spacing() {
         for pitch in [18.0, 24.0, 30.0, 36.0] {
             let at = |n: f32| 200.0 + pitch * n;
-            // The indented lines run to the edge, as a paragraph's do, and the line between them to the
-            // same edge from the margin.
-            let edge = right_edge(&words_at(BODY_LINE, LEFT + 36.0, 0.0, BODY));
             let double = region(
                 RegionKind::Text,
                 0,
                 vec![
                     words_at(BODY_LINE, LEFT + 36.0, at(0.0), BODY),
-                    fitted(BODY_LINE, LEFT, edge, at(1.0)),
+                    words_at(BODY_LINE, LEFT, at(1.0), BODY),
                     words_at("of the motion", LEFT, at(2.0), BODY),
                     words_at(BODY_LINE, LEFT + 36.0, at(3.0), BODY),
                     words_at("and asks the Court to grant it.", LEFT, at(4.0), BODY),
