@@ -6315,6 +6315,19 @@ fn editing_text_keeps_an_overlapping_watermark_and_covered_paragraphs() {
 
 /// An OCR layer draws every word as a run of its own, sized to fit its box (so a word's size
 /// follows its letters, not the type) and leaves the space between two words as a gap on the page.
+/// The rows of a block carry the boxes of their first two words, measured from the glyphs: a word
+/// whose two runs touch (a second font resource part way through it) is one word, and the space is
+/// the row's own.
+#[test]
+fn a_blocks_rows_carry_their_first_two_words() {
+    let content = "BT /F1 12 Tf 1 0 0 1 72 700 Tm (al) Tj /F4 12 Tf (pha beta) Tj ET";
+    let blocks = text::reading_blocks(&text_page(content), 0).unwrap();
+    let words = blocks.first().and_then(|block| block.row_words.first().copied().flatten()).unwrap();
+    let second = words.second.unwrap();
+    assert!((words.first[2] - words.first[0] - pdfcraft_fonts::helvetica_width("alpha", 12.0)).abs() < 0.01, "{words:?}");
+    assert!((second[0] - words.first[2] - pdfcraft_fonts::helvetica_width(" ", 12.0)).abs() < 0.01, "{words:?}");
+}
+
 /// Whatever that gap is against the size, two such words stay two words; the pieces of one word
 /// (one per font) touch, and stay one. Words of equal size were run together by the rule that
 /// takes a gap under a fifth of the size for kerning.

@@ -3,6 +3,16 @@ use super::lines::{content_streams, joined, page_dict, reading_lines, rewritten_
 use super::rewrite::{LineEdit, coincident_ops, rewrite_block};
 use super::{Document, EditError, HashMap, Object, Op, TextLine, group_blocks, regions};
 
+/// The boxes, in user space, of the first two words a row draws ([`TextLine::ink`]), with runs
+/// that touch with no space between them (a superscript, a change of style inside a word) taken as
+/// one word.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RowWords {
+    pub first: [f64; 4],
+    /// The second word, for the row's own word space; `None` for a row of one word.
+    pub second: Option<[f64; 4]>,
+}
+
 /// An editable text region: adjacent runs on visual rows, followed by aligned rows.
 /// A region may contain several source fonts, sizes, colours and weights.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +36,9 @@ pub struct TextBlock {
     /// The box of each row of `rows` on the page, in the same order: the rows' own boxes, of which
     /// `rect` is the union. Empty for a block that does not know its rows' boxes.
     pub row_rects: Vec<[f64; 4]>,
+    /// The first words of each row of `rows`, in the same order: `None` for a row that draws none
+    /// that can be measured (and for a block that does not know its rows' boxes).
+    pub row_words: Vec<Option<RowWords>>,
     /// Text for the inline editor, with a newline only between visual rows.
     pub editor_text: String,
     /// What a width change reflows. A wrap rejoins with a space; a break that was typed, or a

@@ -1,4 +1,4 @@
-use super::{BlockStyle, HashMap, Matrix, TextBlock, TextLine, paragraph_separator, same_base_font, same_font, strip_subset_tag, union};
+use super::{BlockStyle, HashMap, Matrix, RowWords, TextBlock, TextLine, paragraph_separator, same_base_font, same_font, strip_subset_tag, union};
 
 fn same_plane(a: &TextLine, b: &TextLine) -> bool {
     let at = Matrix(a.origin.tm).then(&Matrix(a.origin.ctm));
@@ -18,6 +18,38 @@ fn same_plane(a: &TextLine, b: &TextLine) -> bool {
 
 pub(super) fn row_rect(row: &[usize], lines: &[TextLine]) -> Option<[f64; 4]> {
     row.iter().filter_map(|i| lines.get(*i)).map(|l| l.rect).reduce(union)
+}
+
+/// The first two words `row` draws. `None` for a row that draws none, or whose text is
+/// right-to-left, where the first word read is not the first drawn.
+fn row_words(row: &[usize], lines: &[TextLine]) -> Option<RowWords> {
+    let (dx, dy) = row.first().and_then(|i| lines.get(*i))?.direction();
+    // How far a box stretches along the baseline (text runs along one axis of the page).
+    let along = |b: &[f64; 4]| {
+        let (x0, x1, y0, y1) = (dx * b[0], dx * b[2], dy * b[1], dy * b[3]);
+        (x0.min(x1) + y0.min(y1), x0.max(x1) + y0.max(y1))
+    };
+    let mut words: Vec<([f64; 4], f64)> = Vec::new(); // each word's box and its far end along
+    for line in row.iter().filter_map(|i| lines.get(*i)) {
+        if line.text.chars().any(crate::bidi::is_rtl) {
+            return None;
+        }
+        for ink in &line.ink {
+            let (lo, hi) = along(ink);
+            match words.last_mut() {
+                // Two runs with no space between them are one word: a space is far wider than a tenth
+                // of the size.
+                Some((word, end)) if lo - *end <= line.size * 0.1 => {
+                    *word = union(*word, *ink);
+                    *end = end.max(hi);
+                }
+                _ if words.len() >= 2 => break,
+                _ => words.push((*ink, hi)),
+            }
+        }
+    }
+    let first = words.first()?.0;
+    Some(RowWords { first, second: words.get(1).map(|word| word.0) })
 }
 
 /// [`row_rect`] in its text's own frame ([`TextLine::frame_rect`]), so rows of turned text
@@ -371,6 +403,7 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
                 lines: Vec::new(),
                 rows: Vec::new(),
                 row_rects: Vec::new(),
+                row_words: Vec::new(),
                 invisible: true,
                 standalone: false,
             });
@@ -413,6 +446,7 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
         block.rect = union(block.rect, rect);
         block.rows.push(row.clone());
         block.row_rects.push(rect);
+        block.row_words.push(row_words(row, lines));
     }
     for block in &mut blocks {
         block.reflow_text = reflow_text(block, lines);

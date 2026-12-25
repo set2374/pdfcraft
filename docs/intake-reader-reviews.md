@@ -920,3 +920,24 @@ Root-Cause Review:
 - Measured on five Word-made papers against the round 10 tip (0 cut paragraphs, 11 joined): 1 cut and 9 joined after three iterations (a stack's shared right edge had to reach the lines; the estimate's error, measured on 450 invented wrapped lines, ran to about one line height and the margin was widened to that).
 - Why reverted: the remaining cut (a signature line 26.3 points short, whose next word measured 26.7 points and was estimated at 34.8) is refused by `continues` for a reason the trace could not find, and the net gain (one error) did not justify about 150 lines of estimation and edge-finding whose decisions sit within the estimator's error on real lines. Commits 20aac0101, 318262e7e, a4e2bed64 and 5ec63b23f are reverted; the tree equals bfdeea99c.
 - What would make it sound: word boxes on text pages (the edit crate's glyph positions), so the next word's width is measured, not estimated.
+
+## The measured words of a text row: `crates/edit/src/text_regions/grouping.rs` (row_words), `crates/edit/src/text/blocks.rs` (TextBlock::row_words)
+
+Native-Code-First Review:
+- Need: the width of the first word of each row of a text page, and the row's own word space, for the reader to ask whether a word would have fitted on the line before.
+- Search: crates/edit/src/text.rs:85 (`TextLine::ink`, the boxes of the words a line draws), crates/edit/src/text/interp.rs (where each run's words are cut: at a space glyph, and at a `TJ` jump of more than a fifth of an em either way; a box per word, from its first glyph to its last, with font ascent and descent), crates/edit/src/text/lines.rs (`add_shown` and `text_lines_in` extend a line's `ink` with each run's, `runs()` reads it back), crates/edit/src/text/editor.rs:148 (the only reader of `ink`), crates/engine/src/compare.rs (reads `TextBlock` only, never `ink`), crates/edit/src/text/blocks.rs (`TextBlock::rows` index into the lines `reading_lines` returns, which include the text of form XObjects and set `ink` as page text does).
+- Native option: `ink` is already one box per drawn word, so nothing measures glyphs again: the words of a row are read from the boxes of the lines the row holds.
+- Gap: `ink` cuts per run, so a word split across runs (a superscript, a change of font inside a word) is two boxes, and `TextLine` never reaches the engine: a `TextBlock` carries only its rows' boxes.
+- Decision: extend `TextBlock` with `row_words`, one entry per row as `row_rects` is, filled by one function where the rows are built; boxes that touch with less than a tenth of the size between them are one word. Right-to-left rows get none (the first word read is not the first drawn).
+- Duplication check: no second word finder; the cut of words stays `interp`'s, this joins the pieces of one word the runs cut.
+
+Root-Cause Review:
+- Symptom: the next-word rule (round 11) had to estimate word widths from a line's average advance, and decided cases inside the estimate's error.
+- Reproduction: crates/edit/src/tests.rs `a_blocks_rows_carry_their_first_two_words`.
+- Source: crates/edit/src/text/blocks.rs, `TextBlock`: its rows carried boxes and no words, so the reader downstream had no measure of a word.
+- Root cause: the underlying fault is that the class of evidence the glyph interpreter measures (each word's box) stopped at `TextLine` and was never handed on with the rows.
+- Evidence: `ink` holds a box per word for Word-made text (space glyphs cut words; justified lines are split over `TJ` and `Tj`, which `interp` already handles).
+- Scope: the class of every text row of a text page, forms included; a row with right-to-left text or no drawn word has none; rotated text is measured along its baseline.
+- Fix strategy: hand the source's measured words on with the row they are of.
+- Regression test: `a_blocks_rows_carry_their_first_two_words` (a word split across two runs is one word; the space is the row's own).
+- Blast radius: a new field on `TextBlock`; no behaviour changes until something reads it. Not run here: no Rust build on this Mac.
