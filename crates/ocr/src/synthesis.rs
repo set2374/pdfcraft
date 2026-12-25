@@ -949,14 +949,12 @@ fn next_word_needs(prev: &Placed, line: &Placed) -> Option<f32> {
     line.first_word.map(|word| word + prev.word_space.unwrap_or(0.25 * prev.height()))
 }
 
-/// Whether the line before `line` ended: the first word of `line` would have fitted on its end
-/// ([`room_for_next_word`]), or it stops well short of its column ([`Frame::short`]). The share of
-/// the column a line fills only stands for the measure: a line whose next word is too wide for all
-/// the room its column has left was not ended by being short, it wrapped.
+/// Whether the line before `line` ended: the measure shows room for the first word of `line` on its
+/// end ([`next_word_fits`]). Where nothing measures it, a line that stops well short of its column
+/// ([`Frame::short`]) is taken for ended: the share of the column a line fills only stands for the
+/// measure.
 fn ended(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
-    let right = prev.column.map_or(frame.right, |(_, right)| right);
-    let too_wide = next_word_needs(prev, line).is_some_and(|needed| needed >= right - prev.right);
-    (frame.short(prev) && !too_wide) || room_for_next_word(prev, line, frame)
+    next_word_fits(prev, line, frame).unwrap_or_else(|| frame.short(prev))
 }
 
 /// Whether `line`, which stands left of the line before it, is no line of that paragraph. A

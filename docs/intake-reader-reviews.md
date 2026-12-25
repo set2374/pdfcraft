@@ -1139,3 +1139,22 @@ Root-Cause Review:
 - Fix strategy: give the source answer three values and let the new rule act only on a shown wrap.
 - Regression test: a unit test fixture with a capitals name past the body's edge over an address line; the case-change fixture stays.
 - Blast radius: a capitals paragraph whose line runs past every edge is no longer joined across a change of case.
+
+## One edge says whether a line ended
+
+Reuse Review:
+- Need: the ended test and the next-word room must measure against one edge.
+- Search: crates/ocr/src/synthesis.rs:924 (the room) and :950 (the ended test), and installed dependencies in crates/ocr/Cargo.toml.
+- Native option: the three-valued room.
+- Gap: the ended test took its own edge to qualify a short line.
+- Decision: reuse the room's answer and keep the share of the column only for no answer.
+- Duplication check: the second edge and subtraction are removed.
+
+Root-Cause Review:
+- Symptom: two tests of one line could disagree about its edge.
+- Root cause: the ended test kept its own source for the edge beside the room's, so no single invariant said what a line was measured against.
+- Evidence: the two expressions in the file name different edges.
+- Scope: the class of short lines whose next word is measured.
+- Fix strategy: one source answers, and the stand-in applies only when it has none.
+- Regression test: the case-change and past-edge unit test fixtures.
+- Blast radius: a short line under an edge that three lines of its stack share, or the document's pages share, is now measured against it and can join where the column's share used to cut it.
