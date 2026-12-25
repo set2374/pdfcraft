@@ -1082,3 +1082,22 @@ Root-Cause Review:
 - Fix strategy: correct the source test of blankness, so every measure built on the boxes follows.
 - Regression test: a unit test fixture with a letter at code 32, and a plain space at code 32 as the counterexample.
 - Blast radius: rows that began or ended with such a letter now measure wider; fonts without a map behave as before.
+
+## A cell ends where its own text shows, not where the text beside begins
+
+Reuse Review:
+- Need: the right edge of a column that has text beside it, from the column's own lines.
+- Search: crates/ocr/src/synthesis.rs:381 (column marking), :620 (three lines sharing an end) and :600 (a shared page edge), crates/engine/src/compare.rs:470 (document edges), and installed dependencies in crates/ocr/Cargo.toml.
+- Native option: the shared-edge test the synthesizer already applies to pages and stacks.
+- Gap: the column took the neighbour's start and never looked at the ends of its own lines.
+- Decision: extend column marking with the cell's lines and the existing three-line test.
+- Duplication check: one edge per column, chosen in the one place it is set.
+
+Root-Cause Review:
+- Symptom: a wrapped line in a cell can be taken for one its writer ended.
+- Root cause: the edge's source was the start of the next column, which lies a gutter past this one's end, so the invariant that room is measured inside the line's own column did not hold.
+- Evidence: in an invented Word table the text beside begins about eleven points past the cell's grid edge, where its right-aligned lines end.
+- Scope: the class of columns with text beside them, captions and two-column body text alike. A ragged column with no flush or justified lines shows no edge of its own, and the neighbour's start still bounds it.
+- Fix strategy: take the source edge from the column's own lines.
+- Regression test: a unit test fixture with a wrap the old edge read as an ending, and a short next word as the counterexample.
+- Blast radius: two lines that end together by chance, with different starts, at a cell's furthest reach would be read as its edge and join an ended line.

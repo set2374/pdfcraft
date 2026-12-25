@@ -372,13 +372,13 @@ fn mark_page_lines(ordered: &[&Region], lines: &mut [Vec<Placed>], frame: &Frame
 /// the pitch is unknown) that overlap each other horizontally (`COLUMN_OVERLAP`, as page layout's
 /// blocks do), so a blank line ends the stack and two columns side by side, on one baseline or not,
 /// are two. The stack's left is its shared lowest edge (the rule the page's own is found by), else its
-/// leftmost line. Its right is where the text beside it begins: the nearest line, not in the stack,
-/// that shares rows with it and starts at or past its rightmost line. A line's own right edge cannot
-/// say where its column ends (two ragged lines that happen to end together are no edge), and the
-/// text set beside a column is what bounds it, as the gutter rule in the engine's `read_pieces`
-/// takes a gap for a gutter only where the neighbouring rows keep it clear. A stack with nothing
-/// beside it (an address block, a body paragraph) is open page up to the page's column, and is judged
-/// against it as before.
+/// leftmost line. Its right is where its own cell's text is seen to reach ([`cell_edge`]). The text
+/// beside it, the nearest line, not in the stack, that shares rows with it and starts at or past its
+/// rightmost line, begins past the column's edge by a gutter the page does not draw, so it only bounds
+/// the edge: it stands for it where the cell's own lines show none. A line's own right edge cannot
+/// say where its column ends (two ragged lines that happen to end together are no edge). A stack with
+/// nothing beside it (an address block, a body paragraph) is open page up to the page's column, and is
+/// judged against it as before.
 fn mark_columns(lines: &mut [Placed], frame: &Frame) {
     if lines.len() > MAX_COLUMN_LINES {
         return;
@@ -445,7 +445,7 @@ fn mark_columns(lines: &mut [Placed], frame: &Frame) {
                 })
                 .map(|line| line.left)
                 .reduce(f32::min);
-            left.zip(beside)
+            left.zip(beside).map(|(left, beside)| (left, cell_edge(lines, members, (left, beside), tolerance).unwrap_or(beside)))
         };
         let stack_right = (members.len() >= 3)
             .then(|| three_share(members.iter().filter_map(|at| lines.get(*at)).map(|line| line.right).collect(), tolerance))
@@ -457,6 +457,33 @@ fn mark_columns(lines: &mut [Placed], frame: &Frame) {
             }
         }
     }
+}
+
+/// The right edge the text of one cell shows: the cell of the stack `members`, between the column's
+/// `left` and where the text beside it begins. The cell runs up and down as far as the gutter does,
+/// to a line that crosses it, so it takes in the lines set against the cell's right that overlap
+/// none of the stack's. Its edge is an end that lines of different starts share (set flush right), or
+/// that three lines share (a justified block), and that no line of the cell reaches past. `None` when
+/// the cell's lines show no edge.
+fn cell_edge(lines: &[Placed], members: &[usize], (left, beside): (f32, f32), tolerance: f32) -> Option<f32> {
+    let crosses = |line: &Placed| line.left < beside && line.right > beside + tolerance;
+    let own: Vec<&Placed> = members.iter().filter_map(|at| lines.get(*at)).filter(|line| !crosses(line)).collect();
+    let first = own.iter().map(|line| line.top).reduce(f32::min)?;
+    let last = own.iter().map(|line| line.bottom).reduce(f32::max)?;
+    let above = lines.iter().filter(|line| crosses(line) && line.top < first).map(|line| line.bottom).fold(f32::NEG_INFINITY, f32::max);
+    let below = lines.iter().filter(|line| crosses(line) && line.bottom > last).map(|line| line.top).fold(f32::INFINITY, f32::min);
+    let cell: Vec<&Placed> = lines
+        .iter()
+        .filter(|line| line.left >= left - tolerance && line.right <= beside && line.top >= above - tolerance && line.bottom <= below + tolerance)
+        .collect();
+    let flush = cell
+        .iter()
+        .filter(|line| cell.iter().any(|other| (other.right - line.right).abs() <= tolerance && (other.left - line.left).abs() > tolerance))
+        .map(|line| line.right)
+        .reduce(f32::max);
+    let justified = three_share(cell.iter().map(|line| line.right).collect(), tolerance);
+    let reach = cell.iter().map(|line| line.right).reduce(f32::max)?;
+    flush.into_iter().chain(justified).reduce(f32::max).filter(|edge| *edge >= reach - tolerance)
 }
 
 /// Marks the lines that stand a blank line below the line before them. A line spacing is the
@@ -1884,6 +1911,37 @@ mod tests {
         let flag = |text: &str| paragraphs.iter().find(|p| p.text == text).map(|p| p.decided_break);
         assert_eq!(flag("LLC,"), Some(true), "{paragraphs:?}");
         assert_eq!(flag("MEETING"), Some(false), "{paragraphs:?}");
+    }
+
+    /// The text beside a cell begins a gutter past the cell's own edge, which lines set flush right in
+    /// the cell show: a line is wrapped or ended against that edge, not against the text beside.
+    #[test]
+    fn a_cell_line_is_measured_against_the_cells_own_edge_not_the_text_beside() {
+        let (edge, beside) = (LEFT + 220.0, LEFT + 231.0);
+        let cell = |next: &str| {
+            let regions = [
+                region(
+                    RegionKind::CaptionColumn,
+                    0,
+                    vec![
+                        fitted("Harbor Willow Garden", LEFT, edge - 30.0, 200.0),
+                        words_at(next, LEFT, 216.0, BODY),
+                        fitted("Keepers,", edge - 60.0, edge, 232.0),
+                        fitted("Meadows.", edge - 80.0, edge, 248.0),
+                        words_at("REF ONE", beside, 200.0, BODY),
+                        words_at("NOTICE", beside, 216.0, BODY),
+                    ],
+                ),
+                region(RegionKind::Text, 1, [290.0, 306.0, 322.0].iter().map(|top| words_at(BODY_LINE, LEFT, *top, BODY)).collect()),
+            ];
+            synthesize(&regions).into_iter().map(|p| p.text).collect::<Vec<_>>()
+        };
+        // The next word has room before the text beside and none before the cell's edge: it wrapped.
+        let wrapped = cell("Lane, Orchard");
+        assert!(wrapped.iter().any(|text| text == "Harbor Willow Garden Lane, Orchard"), "{wrapped:?}");
+        // A word that fits before the cell's edge was held back by the writer: the line ended.
+        let ended = cell("At Orchard");
+        assert!(ended.iter().any(|text| text == "Harbor Willow Garden"), "{ended:?}");
     }
 
     /// A page whose body runs past the margin (a negative indent) shares its edge with its own lines,
