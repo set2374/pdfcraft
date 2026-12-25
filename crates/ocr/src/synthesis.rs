@@ -1892,13 +1892,13 @@ mod tests {
         rows.push(words_at("of the motion", LEFT, 148.0, BODY));
         let at = LEFT + 216.0;
         rows.push(vec![
-            word("Attorneys", at, at + 80.0, 200.0),
+            word("Keepers", at, at + 80.0, 200.0),
             word("for", at + 83.0, at + 100.0, 200.0),
             word("Harbor,", at + 103.0, LEFT + 442.0, 200.0),
         ]);
         rows.push(vec![word("and", at, at + 26.7, 216.0), word("Willow", at + 29.7, LEFT + 438.0, 216.0)]);
         let regions = [region(RegionKind::Text, 0, rows)];
-        let joined = "Attorneys for Harbor, and Willow";
+        let joined = "Keepers for Harbor, and Willow";
         let has_joined = |paragraphs: Vec<(Paragraph, Rect, Vec<Rect>)>| paragraphs.iter().any(|(p, _, _)| p.text == joined);
         assert!(has_joined(synthesize_with_edges(&regions, &[LEFT + 468.0])));
         assert!(!has_joined(synthesize_with_lines(&regions)));
