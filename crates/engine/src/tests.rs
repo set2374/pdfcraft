@@ -8044,12 +8044,12 @@ fn actions_fail_when_hidden_information_could_not_be_removed() {
 fn a_double_spaced_ocr_layer_is_paragraphs_not_lines() {
     let words = ["the", "court", "shall", "hereby", "order", "that", "the", "matter", "proceed", "to", "trial", "upon", "notice", "of", "motion"];
     for pitch in [18.0, 28.0, 40.0] {
-        // Two paragraphs of three full lines and a short one, the sizes alternating so every line
-        // is a block of its own.
+        // Two paragraphs of three full lines and a short one, the sizes alternating (by a tenth of a point,
+        // so the lines end at one edge, as a paragraph's do) so every line is a block of its own.
         let mut content = String::new();
         for row in 0..8 {
             let text = if row % 4 == 3 { words[..3].join(" ") } else { words.join(" ") };
-            let (size, y) = (if row % 2 == 0 { 10 } else { 11 }, 700.0 - pitch * f64::from(row));
+            let (size, y) = (if row % 2 == 0 { 10.0 } else { 10.1 }, 700.0 - pitch * f64::from(row));
             content.push_str(&format!("BT /F1 {size} Tf 3 Tr 72 {y} Td ({text}) Tj ET\n"));
         }
         let pdf = pdfcraft_testkit::Pdf::new()
@@ -16329,7 +16329,7 @@ fn a_paragraph_the_page_cut_into_text_objects_is_one_word_paragraph() {
     let items: Vec<&str> = paragraphs.iter().filter(|(item, _, _)| *item).map(|(_, text, _)| text.trim()).collect();
     let wanted: Vec<String> = numbered.iter().map(|rows| rows.join(" ")).collect();
     assert_eq!(items, wanted, "three numbered paragraphs, each its own text: {paragraphs:?}");
-    for (indent, chars) in [(108.0, 47), (144.0, 50)] {
+    for (indent, chars) in [(108.0, 55), (144.0, 50)] {
         let mut lines = Vec::new();
         let mut wanted = Vec::new();
         let mut top = 150.0;
@@ -16479,6 +16479,35 @@ fn a_bold_lead_in_on_the_first_line_is_one_paragraph() {
         (invented_words(20, 3), 0, 12.0, 72.0, 206.0),
     ];
     assert_eq!(courier_paragraph_texts(&lines).len(), 1, "{:?}", courier_paragraph_texts(&lines));
+}
+
+/// A text page's lines end where the next line's first word would have fitted on them, by the word's
+/// measured width: three lines of an address, each with room for the next word, are a paragraph
+/// each, and a line whose next word is wider than the room left wrapped.
+#[test]
+fn a_text_pages_lines_end_where_the_next_word_would_have_fitted() {
+    // Courier at 12 points is 7.2 wide a character: the page's column runs 72 to 540.
+    let body =
+        [(invented_words(65, 0), 0, 12.0, 72.0, 150.0), (invented_words(65, 1), 0, 12.0, 72.0, 164.0), (invented_words(20, 2), 0, 12.0, 72.0, 178.0)];
+    let address = [
+        (invented_words(50, 0), 0, 12.0, 72.0, 220.0),
+        (invented_words(52, 1), 0, 12.0, 72.0, 234.0),
+        (invented_words(51, 2), 0, 12.0, 72.0, 248.0),
+        (invented_words(20, 3), 0, 12.0, 72.0, 262.0),
+    ];
+    let mut lines = body.to_vec();
+    lines.extend(address.to_vec());
+    let texts = courier_paragraph_texts(&lines);
+    assert_eq!(texts.len(), 5, "{texts:?}");
+    // The line stops 36 short of the edge, and the next word ("drell", 36 wide) and a space are wider.
+    let mut wrapped = body.to_vec();
+    wrapped.extend([
+        (invented_words(60, 0), 0, 12.0, 72.0, 220.0),
+        (invented_words(65, 4), 0, 12.0, 72.0, 234.0),
+        (invented_words(20, 5), 0, 12.0, 72.0, 248.0),
+    ]);
+    let texts = courier_paragraph_texts(&wrapped);
+    assert_eq!(texts.len(), 2, "{texts:?}");
 }
 
 /// A paragraph whose style changes inside it (an italic phrase in the middle line of three) is one

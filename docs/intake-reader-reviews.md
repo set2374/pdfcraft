@@ -962,3 +962,24 @@ Root-Cause Review:
 - Fix strategy: carry the source's measure across the narrowest boundary, `Piece` to `Word` to `Placed`.
 - Regression test: the engine test above and the synthesis tests of the fit rule.
 - Blast radius: fields only; the reading changes with the rule that follows. Not run here: no Rust build on this Mac.
+
+## A line ended where the next word, measured, would have fitted: `crates/ocr/src/synthesis.rs` (room_for_next_word, ended)
+
+Native-Code-First Review:
+- Need: to tell a line the writer ended from one that wrapped, for lines past three quarters of their column.
+- Search: crates/ocr/src/synthesis.rs (`Frame::short`, `continues`, `wrapped_into`, `opens_item`, `mark_columns`, `Placed::of`), crates/edit/src/text_regions/grouping.rs:467 (`break_gap`, the same question asked of a block's rows by the share of the measure they fill), crates/edit/src/text/blocks.rs (`TextBlock::row_words`), crates/ocr/Cargo.toml (no new dependency).
+- Native option: the reverted rule (commits 20aac0101, 318262e7e, a4e2bed64), its stack edge and its one question shared with `opens_item`, with the estimate replaced by the measured first word and word space that `Placed` now carries.
+- Gap: `Frame::short` takes a line past 0.75 of its column for wrapped, which fails for lines that end between 75 and 95 percent of the measure.
+- Decision: reuse and extend: restore the rule; `room_for_next_word` compares the room with the measured word and space; no estimate.
+- Duplication check: one helper asks the question for the grouping and the item test; `short` still decides where the word has no measure.
+
+Root-Cause Review:
+- Symptom: lines of an address, a signature block and a name's last line that stop with room for the next word read as one paragraph; the first version of the rule that asked the question decided lines inside the error of a per-character estimate.
+- Reproduction: engine tests.rs `a_text_pages_lines_end_where_the_next_word_would_have_fitted`; synthesis.rs `a_line_ends_where_the_next_word_would_have_fitted` and `a_line_a_word_would_not_have_fitted_on_wrapped_by_the_words_own_width`.
+- Source: crates/ocr/src/synthesis.rs, `continues` and `wrapped_into` (the share test alone), and the reverted estimate of the next word's width.
+- Root cause: the underlying question is whether the next word would have fitted, and its answer needs the word's width; the source of that width (the glyph boxes) was not carried to the grouping, so it was estimated, with an error that ran to about a line height.
+- Evidence: the reverted rule's measurements: 450 wrapped-line pairs, estimate error median 0.2 and largest 11.5 points against a 12.2 point line; the measured width has none.
+- Scope: the class of lines in a (`Plain`, `Plain`) pair or a wrapped-into pair; the room is taken to the column the text beside bounds, else the edge three lines of the stack end at, else the page's; a word with no measure leaves the share test alone; a centred heading is not judged. The word space is the line before's own, else a quarter of its height.
+- Fix strategy: measure at the source (the word's box) and ask the question with the measure.
+- Regression test: unit tests in synthesis.rs and the engine test named above; the earlier tests of the fit rule, whose fixtures' words are real boxes, keep their assertions.
+- Blast radius: a text page's lines set short of the edge for a reason other than a writer's break read as a line each where the next word would have fitted (a ragged block set in from the right with fewer than three lines at one edge). The measure is the page's right edge where no other applies, so a page whose outermost shared edge is past its column's (a stray wider pair of lines) gives a block too much room. Not run here: no Rust build on this Mac.
