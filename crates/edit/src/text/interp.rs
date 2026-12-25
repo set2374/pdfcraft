@@ -822,7 +822,7 @@ fn show_text(op: &Op, i: usize, state: &mut TextRunState<'_>) -> Result<(), Edit
                 for (code, len) in m.codes(&s.bytes) {
                     glyph_count = glyph_count.saturating_add(1);
                     let shown = m.text_of(code);
-                    let blank = blank_glyph(m, code, len, shown.as_deref());
+                    let blank = blank_glyph(&m, code, len, shown.as_deref());
                     // A space glyph right after a gap that read as a space is that space:
                     // LibreOffice stretches a justified line on both sides of each space glyph.
                     let after_gap = std::mem::take(&mut gap_space);
