@@ -256,7 +256,7 @@ impl Placed {
             width.filter(|width| width.is_finite() && *width > 0.0)
         };
         let height_of = |word: &crate::Word| word.rect[3] - word.rect[1];
-        let mut first_word = line.words.first().and_then(&width_of);
+        let mut first_word = line.words.first().and_then(width_of);
         // A word split between pieces of a row (a superscript, a change of style) goes on with no
         // space after the first piece.
         for pair in line.words.windows(2) {
