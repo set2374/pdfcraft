@@ -230,6 +230,8 @@ struct Piece {
     text: String,
     /// [x0, y0, x1, y1] in the page's user space.
     rect: [f64; 4],
+    /// The box of what the text draws, which the reading measures: `rect` where nothing says.
+    ink: [f64; 4],
     /// Whether the source had a space just before and just after `text`, which leaves them out.
     spaced: [bool; 2],
     /// Whether the text is set in a bold face; `false` where the source has no face to say (a
@@ -273,7 +275,7 @@ fn read_pieces(pieces: &[Piece], info: &pdfcraft_render::PageInfo, visible_rect:
             // visible rect is y up (the export's own convention), so it is turned over here and
             // the paragraphs are turned back by the caller. Left as it came, every line stood above the
             // one before it and none was close to it, so each line was a paragraph.
-            let r = visible_rect(p.rect);
+            let r = visible_rect(p.ink);
             Word::new(p.text.clone(), [r[0] as f32, (page_height - r[3]) as f32, r[2] as f32, (page_height - r[1]) as f32], "text layer")
                 .with_bold(p.bold)
                 .with_measure(p.words.map(|words| {
@@ -420,8 +422,10 @@ fn synthesized_page(
     visible_rect: &dyn Fn([f64; 4]) -> [f64; 4],
     unit: f64,
 ) -> Vec<pdfcraft_export::Block> {
-    let pieces: Vec<Piece> =
-        blocks.iter().map(|b| Piece { text: b.text.clone(), rect: b.rect, spaced: [false; 2], bold: false, words: first_words(b) }).collect();
+    let pieces: Vec<Piece> = blocks
+        .iter()
+        .map(|b| Piece { text: b.text.clone(), rect: b.rect, ink: b.rect, spaced: [false; 2], bold: false, words: first_words(b) })
+        .collect();
     let reading = read_pieces(&pieces, info, visible_rect, &[]);
     let page_height = reading.page_height;
     let mut sizes: Vec<f64> = blocks.iter().zip(&pieces).filter(|(_, p)| usable(p)).map(|(b, _)| b.size * unit).collect();
@@ -470,13 +474,8 @@ fn document_edges(readings: &[pdfcraft_edit::ReadingBlocks], pages: &[pdfcraft_r
     let mut tolerance = 0.0;
     let mut per_page = Vec::new();
     for (reading, info) in readings.iter().zip(pages) {
-        let rows: Vec<[f64; 4]> = reading
-            .blocks
-            .iter()
-            .filter(|b| !b.invisible && !b.text.trim().is_empty())
-            .flat_map(|b| if b.row_rects.is_empty() { vec![b.rect] } else { b.row_rects.clone() })
-            .map(|row| visible_of(info, row))
-            .collect();
+        let rows: Vec<[f64; 4]> =
+            reading.blocks.iter().filter(|b| !b.invisible && !b.text.trim().is_empty()).flat_map(ink_rows).map(|row| visible_of(info, row)).collect();
         let mut heights: Vec<f64> = rows.iter().map(|row| row[3] - row[1]).filter(|h| h.is_finite() && *h > 0.0).collect();
         heights.sort_by(f64::total_cmp);
         let half = heights.get(heights.len() / 2).map_or(0.0, |height| height / 2.0);
@@ -527,17 +526,29 @@ fn first_words(b: &pdfcraft_edit::TextBlock) -> Option<pdfcraft_edit::RowWords> 
     b.row_words.first().copied().flatten()
 }
 
+/// The box of what each row of `b` draws (the row's own box where that is not known), or the
+/// block's box where it does not know its rows'. Edges are measured to where the words end: a row's
+/// box also spans trailing spaces and `TJ` adjustments, and a word to fit is measured without them.
+fn ink_rows(b: &pdfcraft_edit::TextBlock) -> Vec<[f64; 4]> {
+    if b.row_rects.is_empty() {
+        return vec![b.rect];
+    }
+    b.row_rects.iter().enumerate().map(|(row, rect)| b.row_words.get(row).copied().flatten().map_or(*rect, |words| words.ink)).collect()
+}
+
 /// A text block's visual rows as (text, box): the block's own rows where it knows their boxes, and
 /// the block as one row where it does not.
 fn rows_of(b: &pdfcraft_edit::TextBlock) -> Vec<Piece> {
     let bold = b.bold || weight_and_slant(&b.base_font).0;
     let texts: Vec<&str> = b.editor_text.split('\n').collect();
+    let inks = ink_rows(b);
     if b.row_rects.len() > 1 && texts.len() == b.row_rects.len() {
         texts
             .into_iter()
-            .zip(&b.row_rects)
+            .zip(b.row_rects.iter().zip(inks))
             .enumerate()
-            .map(|(row, (text, rect))| Piece {
+            .map(|(row, (text, (rect, ink)))| Piece {
+                ink,
                 words: b.row_words.get(row).copied().flatten(),
                 text: text.trim().to_string(),
                 rect: *rect,
@@ -546,7 +557,8 @@ fn rows_of(b: &pdfcraft_edit::TextBlock) -> Vec<Piece> {
             })
             .collect()
     } else {
-        vec![Piece { text: b.text.clone(), rect: b.rect, spaced: [false; 2], bold, words: first_words(b) }]
+        let ink = inks.into_iter().reduce(|a, c| [a[0].min(c[0]), a[1].min(c[1]), a[2].max(c[2]), a[3].max(c[3])]).unwrap_or(b.rect);
+        vec![Piece { text: b.text.clone(), rect: b.rect, ink, spaced: [false; 2], bold, words: first_words(b) }]
     }
 }
 

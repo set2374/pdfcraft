@@ -50,7 +50,8 @@ fn row_words(row: &[usize], lines: &[TextLine]) -> Option<RowWords> {
         }
     }
     let first = words.first()?.0;
-    Some(RowWords { first, second: words.get(1).map(|word| word.0) })
+    let ink = row.iter().filter_map(|i| lines.get(*i)).flat_map(|line| line.ink.iter().copied()).reduce(union)?;
+    Some(RowWords { ink, first, second: words.get(1).map(|word| word.0) })
 }
 
 /// [`row_rect`] in its text's own frame ([`TextLine::frame_rect`]), so rows of turned text
@@ -174,6 +175,7 @@ pub(crate) fn group_reading_blocks(lines: &[TextLine]) -> Vec<TextBlock> {
             blocks.extend(group_layout(lines.get(start..offset).unwrap_or_default(), false));
             let mut line = first.clone();
             line.text = text;
+            line.ink = row.iter().flat_map(|line| line.ink.iter().copied()).collect();
             line.rect = row.iter().map(|line| line.rect).reduce(union).unwrap_or(first.rect);
             blocks.extend(group_layout(std::slice::from_ref(&line), false).into_iter().map(|block| TextBlock { standalone: true, ..block }));
             start = offset + row.len();

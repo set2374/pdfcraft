@@ -8,6 +8,9 @@ use super::{Document, EditError, HashMap, Object, Op, TextLine, group_blocks, re
 /// one word.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RowWords {
+    /// The box of everything the row draws, from its first glyph to the end of its last: the row's
+    /// own box also spans the spaces and `TJ` adjustments around them.
+    pub ink: [f64; 4],
     pub first: [f64; 4],
     /// The second word, for the row's own word space; `None` for a row of one word.
     pub second: Option<[f64; 4]>,

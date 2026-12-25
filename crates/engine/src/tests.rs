@@ -16284,6 +16284,25 @@ fn invented_words(n: usize, salt: usize) -> String {
     text
 }
 
+/// Spaces typed after a line's last word are in its box and draw nothing: the room left on a line is
+/// measured to where the words end, as the next word is, so a line wrapped against that edge goes on.
+#[test]
+fn a_line_wrapped_against_the_ink_edge_joins_though_boxes_carry_trailing_spaces() {
+    let row = |text: String, top: f64| (text, 0, 12.0, 72.0, top);
+    // Three lines filling 468 points, each with two typed spaces after it, then a line four
+    // characters short of them and the line it wrapped to.
+    let (line, next) = (invented_words(61, 1), invented_words(30, 0));
+    let mut lines: Vec<_> = (0..3).map(|i| row(format!("{}  ", invented_words(65, i + 2)), 100.0 + 28.0 * i as f64)).collect();
+    lines.push(row(line.clone(), 184.0));
+    lines.push(row(next.clone(), 212.0));
+    let mut s = Session::new();
+    let id = s.open("ink.pdf", None, Arc::new(fonts_pdf(&["Courier"], &lines)), None).unwrap();
+    let page = s.get(id).unwrap().export_pages().remove(0);
+    let paragraph = |text: &str| page.blocks.iter().find(|b| b.text.contains(text)).and_then(|b| b.paragraph);
+    assert!(paragraph(&line).is_some(), "{:?}", page.blocks);
+    assert_eq!(paragraph(&line), paragraph(&next), "{:?}", page.blocks);
+}
+
 /// Three numbered paragraphs as a word processor prints them: the number is a text object of its own
 /// at 108 points, the text starts at a tab stop at 144 and wraps back to the margin at 72, double
 /// spaced, the first line stopping short of the margin the wrapped ones fill (so no row's right

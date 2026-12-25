@@ -1025,3 +1025,22 @@ Root-Cause Review:
 - Fix strategy: carry the synthesizer's answer to the engine and cut there.
 - Regression test: the two tests above.
 - Blast radius: a cell's block whose lines end with room for the next word becomes several cell paragraphs. Not run here: no Rust build on this Mac.
+
+## A line's ends are measured to its ink
+
+Reuse Review:
+- Need: the right end of each text row as drawn, to compare with a next word measured as drawn.
+- Search: crates/edit/src/text.rs:80 (TextLine ink and rect), crates/edit/src/text_regions/grouping.rs:25 (row words), crates/edit/src/text/editor.rs:148 (already measures a draft to the last word), crates/engine/src/compare.rs:262, and installed dependencies in crates/engine/Cargo.toml.
+- Native option: TextLine ink boxes, already kept by the interpreter.
+- Gap: rows reached the reading with their advance boxes only.
+- Decision: extend the row words record with the row's ink box, and use it where the reading measures.
+- Duplication check: no second measurement of glyphs; the same boxes are unioned.
+
+Root-Cause Review:
+- Symptom: a wrapped line was cut from the line it wrapped to.
+- Root cause: two different measures were compared, the room between advance boxes that span trailing spaces and the next word measured as drawn.
+- Evidence: measured values from the diagnostic run show row boxes and shared edges past the drawn ends of the same lines.
+- Scope: the class of every edge built from row ends on text pages (stack, page, document, centring, columns); recognised pages keep their boxes, and the exported block boxes are unchanged.
+- Fix strategy: give the reading the source geometry of what is drawn, so every edge built from it follows.
+- Regression test: an engine test fixture whose rows carry typed spaces past the edge a line wraps against.
+- Blast radius: a run that follows typed spaces on its row is now seen across a gap, which can cut a row into two lines; right-to-left rows keep the old box.
