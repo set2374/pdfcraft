@@ -146,10 +146,22 @@ pub fn synthesize_with_rects(regions: &[Region]) -> Vec<(Paragraph, crate::page_
 /// paragraph's own order. A caller whose input is not whole lines of its own (the runs of a text
 /// PDF, several to a line) finds which paragraph a line belongs to by the line's box.
 pub fn synthesize_with_lines(regions: &[Region]) -> Vec<(Paragraph, crate::page_layout::Rect, Vec<crate::page_layout::Rect>)> {
+    synthesize_with_edges(regions, &[])
+}
+
+/// [`synthesize_with_lines`] for one page of a document whose pages share the right edges
+/// `document_edges` (in this page's units): a page can mix paragraphs with right indents of their
+/// own, and a block set to the document's margin is measured against it though the page's own lines
+/// run past it.
+pub fn synthesize_with_edges(
+    regions: &[Region],
+    document_edges: &[f32],
+) -> Vec<(Paragraph, crate::page_layout::Rect, Vec<crate::page_layout::Rect>)> {
     let mut ordered: Vec<&Region> = regions.iter().collect();
     ordered.sort_by_key(|region| region.order);
     let mut lines: Vec<Vec<Placed>> = ordered.iter().map(|region| placed_lines(&region.lines)).collect();
-    let frame = Frame::of(&ordered, &lines);
+    let mut frame = Frame::of(&ordered, &lines);
+    frame.document_edges = document_edges.to_vec();
     mark_page_lines(&ordered, &mut lines, &frame);
     let mut builder = Builder {
         frame: &frame,
@@ -509,6 +521,8 @@ struct Frame {
     /// quartile of the steps so a blank line between paragraphs does not set it; 0.0 when the
     /// page has too few lines to say.
     pitch: f32,
+    /// The right edges the document's pages share, beyond this page's own.
+    document_edges: Vec<f32>,
 }
 
 impl Frame {
@@ -546,6 +560,7 @@ impl Frame {
             left: column_edge(measured.iter().map(|line| line.left).collect(), tolerance, true),
             right: column_edge(measured.iter().map(|line| line.right).collect(), tolerance, false),
             pitch,
+            document_edges: Vec::new(),
         }
     }
 
@@ -868,14 +883,25 @@ fn wrapped_into(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
 /// the next word did not fit, so a line it would have fitted on was ended by its writer, wherever the
 /// line stops. The word's width is measured, not estimated ([`Placed::of`]), and the space before it
 /// is the line before's own (a quarter of its height, a Times space, for a row of one word). The room
-/// is what is left between the line's right end and the right edge of the column it is set in: the
-/// column bounded by the text beside it, else the edge three lines of its stack end at, else the
-/// page's. A word with no measure gives no answer, and the share of the column the line fills
+/// is what is left between the line's right end and the nearest right edge at or past it: that of the
+/// column bounded by the text beside it (else the edge three lines of its stack end at), the page's,
+/// or one the document's pages share. The nearest can only shrink the room, so it errs toward a line
+/// that wrapped. A word with no measure gives no answer, and the share of the column the line fills
 /// ([`Frame::short`]) stands alone.
 fn room_for_next_word(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
     let Some(word) = line.first_word else { return false };
     let space = prev.word_space.unwrap_or(0.25 * prev.height());
-    let right = prev.column.map(|(_, right)| right).or(prev.stack_right).unwrap_or(frame.right);
+    let tolerance = EDGE_SHARE * frame.body_height;
+    let right = prev
+        .column
+        .map(|(_, right)| right)
+        .or(prev.stack_right)
+        .into_iter()
+        .chain([frame.right])
+        .chain(frame.document_edges.iter().copied())
+        .filter(|edge| *edge >= prev.right - tolerance)
+        .reduce(f32::min)
+        .unwrap_or(frame.right);
     right - prev.right > word + space
 }
 
@@ -1816,6 +1842,28 @@ mod tests {
         rows.push(vec![word("Garden", at, at + 123.0, 232.0)]);
         let texts: Vec<String> = synthesize(&[region(RegionKind::Text, 0, rows)]).into_iter().map(|p| p.text).collect();
         assert!(texts.iter().any(|text| text == "Keepers for Harbor, and Willow Garden"), "{texts:?}");
+    }
+
+    /// A page whose body runs past the margin (a negative indent) shares its edge with its own lines,
+    /// so a block set to the margin, whose lines wrapped against it, is measured against the edge the
+    /// document's other pages share: with it, the block is one paragraph, and without it, it is cut.
+    #[test]
+    fn a_line_is_measured_against_the_documents_margin_where_its_page_runs_past_it() {
+        let word = |text: &str, from: f32, to: f32, top: f32| Word::new(text, [from, top, to, top + BODY], "ocrs");
+        let mut rows: Vec<Vec<Word>> = [100.0, 116.0, 132.0].iter().map(|top| fitted(BODY_LINE, LEFT, LEFT + 486.0, *top)).collect();
+        rows.push(words_at("of the motion", LEFT, 148.0, BODY));
+        let at = LEFT + 216.0;
+        rows.push(vec![
+            word("Attorneys", at, at + 80.0, 200.0),
+            word("for", at + 83.0, at + 100.0, 200.0),
+            word("Harbor,", at + 103.0, LEFT + 442.0, 200.0),
+        ]);
+        rows.push(vec![word("and", at, at + 26.7, 216.0), word("Willow", at + 29.7, LEFT + 438.0, 216.0)]);
+        let regions = [region(RegionKind::Text, 0, rows)];
+        let joined = "Attorneys for Harbor, and Willow";
+        let has_joined = |paragraphs: Vec<(Paragraph, Rect, Vec<Rect>)>| paragraphs.iter().any(|(p, _, _)| p.text == joined);
+        assert!(has_joined(synthesize_with_edges(&regions, &[LEFT + 468.0])));
+        assert!(!has_joined(synthesize_with_lines(&regions)));
     }
 
     /// The lines of a justified block quotation, set in from both margins, all end at one edge: that

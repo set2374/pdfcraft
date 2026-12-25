@@ -983,3 +983,24 @@ Root-Cause Review:
 - Fix strategy: measure at the source (the word's box) and ask the question with the measure.
 - Regression test: unit tests in synthesis.rs and the engine test named above; the earlier tests of the fit rule, whose fixtures' words are real boxes, keep their assertions.
 - Blast radius: a text page's lines set short of the edge for a reason other than a writer's break read as a line each where the next word would have fitted (a ragged block set in from the right with fewer than three lines at one edge). The measure is the page's right edge where no other applies, so a page whose outermost shared edge is past its column's (a stray wider pair of lines) gives a block too much room. Not run here: no Rust build on this Mac.
+
+## A line is measured against the nearest edge it shares, the document's included: `crates/engine/src/compare.rs` (document_edges), `crates/ocr/src/synthesis.rs` (synthesize_with_edges, room_for_next_word)
+
+Native-Code-First Review:
+- Need: the margin a block is set to on a page whose other lines run past it.
+- Search: crates/engine/src/compare.rs (`export_pages_within`, which reads each page's blocks once as it goes; `read_pieces`, the one caller of synthesis), crates/ocr/src/synthesis.rs (`Frame`, `column_edge`, `room_for_next_word`), crates/edit/src/text/blocks.rs (`ReadingBlocks`, `TextBlock::row_rects`), crates/ocr/Cargo.toml (no new dependency).
+- Native option: the pages' own rows, already read for export, give the edges; synthesis takes them as one extra list.
+- Gap: `Frame` holds one page's edge, the outermost two lines share, which paragraphs with a negative right indent can set past the margin the rest of the document uses.
+- Decision: extend: every page is read first (as before, once), the edges pages agree on are passed to synthesis, and `room_for_next_word` takes the nearest edge at or past the line's end.
+- Duplication check: the edge test is the fit test's one; no second measure of a column.
+
+Root-Cause Review:
+- Symptom: a signature block set to the margin was cut between two wrapped lines, on a page whose body paragraphs end at 558 while the block's own lines end near 540.
+- Reproduction: synthesis.rs `a_line_is_measured_against_the_documents_margin_where_its_page_runs_past_it` and compare.rs `a_documents_margin_is_the_edge_its_pages_share`.
+- Source: crates/ocr/src/synthesis.rs, `room_for_next_word`: the room was taken to the page's outermost shared edge.
+- Root cause: the underlying invariant is that a line is measured against the edge it was set to, and the source of that edge was one page's outermost shared one; a page can mix right indents, and the block's own edge is reached by no three of its lines. The document's pages share the margin.
+- Evidence: geometry only: thirteen lines of one page end at 558, the block's lines at 469, 514, 510 and 339, the other pages share 540; after the line at 514 the room is 44 against 558 and 26 against 540, and the next word is 26.7 wide.
+- Scope: the class of pages whose own outermost edge lies past the margin the rest of the document shares, or whose blocks have no edge of their own; text pages with visible type (a recognised layer contributes and receives none). Taking the nearest edge at or past the line can only shrink the room, so it errs toward a line that wrapped, as before the fit rule. A single page has only its own edges.
+- Fix strategy: supply the source of the measure, the edge the pages share, and take the nearest one.
+- Regression test: the two tests above.
+- Blast radius: a margin that two pages share by chance (a block two pages set to the same place) is a measure for every page: it can only join. Not run here: no Rust build on this Mac.

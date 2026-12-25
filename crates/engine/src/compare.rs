@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use pdfcraft_cos::ObjRef;
-use pdfcraft_ocr::{Line, Rect, Region, RegionKind, RowMeasure, Word, analyze_page, synthesize_with_lines};
+use pdfcraft_ocr::{Line, Rect, Region, RegionKind, RowMeasure, Word, analyze_page, synthesize_with_edges};
 
 pub use pdfcraft_compare::{Change, Comparison, Kind, Side};
 // How far Office export reads into form XObjects; `OfficeExport::truncated_pages` lists the pages
@@ -259,7 +259,7 @@ struct Reading {
 /// put into lines in the engine's own order, marked as a caption's columns where two stand side
 /// by side, and synthesized into paragraphs. Geometry is read in display coordinates
 /// (`visible_rect`), so cropped or rotated pages synthesize against the page as shown.
-fn read_pieces(pieces: &[Piece], info: &pdfcraft_render::PageInfo, visible_rect: &dyn Fn([f64; 4]) -> [f64; 4]) -> Reading {
+fn read_pieces(pieces: &[Piece], info: &pdfcraft_render::PageInfo, visible_rect: &dyn Fn([f64; 4]) -> [f64; 4], document_edges: &[f32]) -> Reading {
     // The engine's own reading order is kept, not re-derived: layout re-sorts words by their
     // boxes, which interleaves justified lines and caption columns. analyze_page is used for
     // CLASSIFICATION only (which region kind each word belongs to).
@@ -380,7 +380,7 @@ fn read_pieces(pieces: &[Piece], info: &pdfcraft_render::PageInfo, visible_rect:
             }
         }
     }
-    reading.paragraphs = synthesize_with_lines(&regions);
+    reading.paragraphs = synthesize_with_edges(&regions, document_edges);
     // A line's box is the one the synthesizer measured it by (the same words, the same min and
     // max), so it names the paragraph the line went into.
     let key = |r: &Rect| [r.left.to_bits(), r.top.to_bits(), r.right.to_bits(), r.bottom.to_bits()];
@@ -422,7 +422,7 @@ fn synthesized_page(
 ) -> Vec<pdfcraft_export::Block> {
     let pieces: Vec<Piece> =
         blocks.iter().map(|b| Piece { text: b.text.clone(), rect: b.rect, spaced: [false; 2], bold: false, words: first_words(b) }).collect();
-    let reading = read_pieces(&pieces, info, visible_rect);
+    let reading = read_pieces(&pieces, info, visible_rect, &[]);
     let page_height = reading.page_height;
     let mut sizes: Vec<f64> = blocks.iter().zip(&pieces).filter(|(_, p)| usable(p)).map(|(b, _)| b.size * unit).collect();
     sizes.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -452,6 +452,66 @@ fn synthesized_page(
             },
         })
         .collect()
+}
+
+/// The box `r` (PDF user space) as the visible page shows it, in points, y up: raw coordinates
+/// include CropBox offsets and precede /Rotate and /UserUnit.
+fn visible_of(info: &pdfcraft_render::PageInfo, r: [f64; 4]) -> [f64; 4] {
+    let a = info.user_to_view(r[0] as f32, r[1] as f32);
+    let b = info.user_to_view(r[2] as f32, r[3] as f32);
+    [a[0].min(b[0]) as f64, (info.height - a[1].max(b[1])) as f64, a[0].max(b[0]) as f64, (info.height - a[1].min(b[1])) as f64]
+}
+
+/// The right edges the document's pages share: each page's most shared row edge (three rows or
+/// more), where two pages or more agree on it. A page's margin is that edge; a page whose body runs
+/// past it, with a negative indent, still has the others' word for where it is. Text drawn visibly
+/// only: a recognised layer's edges are its scan's, not this document's type.
+fn document_edges(readings: &[pdfcraft_edit::ReadingBlocks], pages: &[pdfcraft_render::PageInfo]) -> Vec<f32> {
+    let mut tolerance = 0.0;
+    let mut per_page = Vec::new();
+    for (reading, info) in readings.iter().zip(pages) {
+        let rows: Vec<[f64; 4]> = reading
+            .blocks
+            .iter()
+            .filter(|b| !b.invisible && !b.text.trim().is_empty())
+            .flat_map(|b| if b.row_rects.is_empty() { vec![b.rect] } else { b.row_rects.clone() })
+            .map(|row| visible_of(info, row))
+            .collect();
+        let mut heights: Vec<f64> = rows.iter().map(|row| row[3] - row[1]).filter(|h| h.is_finite() && *h > 0.0).collect();
+        heights.sort_by(f64::total_cmp);
+        let half = heights.get(heights.len() / 2).map_or(0.0, |height| height / 2.0);
+        if let Some(edge) = common_edge(rows.iter().map(|row| row[2]).filter(|x| x.is_finite()).collect(), half) {
+            per_page.push(edge);
+            tolerance = f64::max(tolerance, half);
+        }
+    }
+    shared_by_pages(&per_page, tolerance)
+}
+
+/// The edge most of `rights` stand at within `tolerance`, when three or more do (the outermost of
+/// those stands for them).
+fn common_edge(mut rights: Vec<f64>, tolerance: f64) -> Option<f64> {
+    rights.sort_by(|a, b| b.total_cmp(a));
+    let mut best: Option<(usize, f64)> = None;
+    for (at, &edge) in rights.iter().enumerate() {
+        let shared = rights.iter().skip(at).take_while(|right| edge - **right <= tolerance).count();
+        if shared >= 3 && best.is_none_or(|(most, _)| shared > most) {
+            best = Some((shared, edge));
+        }
+    }
+    best.map(|(_, edge)| edge)
+}
+
+/// The values of `edges` (one a page) that two of them or more agree on within `tolerance`.
+fn shared_by_pages(edges: &[f64], tolerance: f64) -> Vec<f32> {
+    let mut shared: Vec<f32> = Vec::new();
+    for &edge in edges {
+        let agreed = edges.iter().filter(|other| (**other - edge).abs() <= tolerance).count() >= 2;
+        if agreed && !shared.iter().any(|kept| (f64::from(*kept) - edge).abs() <= tolerance) {
+            shared.push(edge as f32);
+        }
+    }
+    shared
 }
 
 /// Most rows of one visible-text page that are classified: the reading is quadratic in them, so a
@@ -508,12 +568,13 @@ fn native_blocks(
     visible_rect: &dyn Fn([f64; 4]) -> [f64; 4],
     unit: f64,
     body: Option<f64>,
+    document_edges: &[f32],
 ) -> Vec<pdfcraft_export::Block> {
     use pdfcraft_export::{Metrics, ParagraphKind};
     let rows: Vec<Vec<Piece>> = text.iter().map(rows_of).collect();
     let counts: Vec<usize> = rows.iter().map(Vec::len).collect();
     let pieces: Vec<Piece> = rows.into_iter().flatten().collect();
-    let reading = (pieces.len() <= MAX_CLASSIFIED_ROWS).then(|| read_pieces(&pieces, info, visible_rect));
+    let reading = (pieces.len() <= MAX_CLASSIFIED_ROWS).then(|| read_pieces(&pieces, info, visible_rect, document_edges));
     let placed = |at: usize| reading.as_ref().and_then(|r| r.placed.get(at).copied().flatten().map(|(p, first)| (p, first, r)));
     let mut out: Vec<Cut> = Vec::with_capacity(text.len());
     let mut at = 0usize;
@@ -700,21 +761,20 @@ impl crate::Document {
         // Each image object is encoded once and shared by every place that draws it.
         let mut encoded: HashMap<ObjRef, PreparedImage> = HashMap::new();
         let mut image_bytes = image_budget;
+        // Every page is read before any is synthesized: the right edges the pages share are a
+        // measure each page's synthesis can use.
+        let readings: Vec<pdfcraft_edit::ReadingBlocks> =
+            (0..self.info.pages.len()).map(|i| pdfcraft_edit::reading_blocks_checked(cos, i).unwrap_or_default()).collect();
+        let edges = document_edges(&readings, &self.info.pages);
         let pages = self
             .info
             .pages
             .iter()
+            .zip(readings)
             .enumerate()
-            .map(|(i, info)| {
-                // Export uses the visible page in points, y up. Raw PDF coordinates include
-                // CropBox offsets and precede /Rotate and /UserUnit.
-                let visible_rect = |r: [f64; 4]| {
-                    let a = info.user_to_view(r[0] as f32, r[1] as f32);
-                    let b = info.user_to_view(r[2] as f32, r[3] as f32);
-                    [a[0].min(b[0]) as f64, (info.height - a[1].max(b[1])) as f64, a[0].max(b[0]) as f64, (info.height - a[1].min(b[1])) as f64]
-                };
+            .map(|(i, (info, reading))| {
+                let visible_rect = |r: [f64; 4]| visible_of(info, r);
                 let unit = display_unit(info);
-                let reading = pdfcraft_edit::reading_blocks_checked(cos, i).unwrap_or_default();
                 let forms_unread = reading.truncated;
                 let text: Vec<pdfcraft_edit::TextBlock> = reading.blocks.into_iter().filter(|b| !b.text.trim().is_empty()).collect();
                 let chars = |invisible: bool| text.iter().filter(|b| b.invisible == invisible).map(|b| b.text.chars().count()).sum::<usize>();
@@ -763,7 +823,7 @@ impl crate::Document {
                     let body = visible.get(visible.len() / 2).copied();
                     // The page's own blocks keep their text and formatting; the synthesizer says
                     // what each one belongs to.
-                    native_blocks(text, info, &visible_rect, unit, body)
+                    native_blocks(text, info, &visible_rect, unit, body, &edges)
                 };
                 let mut over_budget = false;
                 let images = placed
@@ -829,5 +889,20 @@ impl crate::Document {
             OfficeFormat::Markdown => pdfcraft_export::markdown(&pages).into_bytes(),
         };
         OfficeExport { bytes, truncated_pages }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{common_edge, shared_by_pages};
+
+    /// A page's margin is the edge most of its rows share, though a few run past it; the document's
+    /// edges are those two pages or more agree on.
+    #[test]
+    fn a_documents_margin_is_the_edge_its_pages_share() {
+        assert_eq!(common_edge(vec![540.0, 539.0, 541.0, 558.0, 300.0], 6.0), Some(541.0));
+        assert_eq!(common_edge(vec![540.0, 540.0], 6.0), None);
+        assert_eq!(shared_by_pages(&[540.0, 558.0, 541.0], 6.0), vec![540.0]);
+        assert!(shared_by_pages(&[540.0], 6.0).is_empty());
     }
 }
