@@ -167,11 +167,29 @@ pub struct Word {
     /// Whether the word is set in a bold face, when the source knows its face (a text layer does;
     /// a recogniser reading pixels does not, and leaves it `false`).
     pub bold: bool,
+    /// Measured widths where the word is a whole row of a text page (its first word's and the
+    /// row's word space); `None` for a recognised word, whose own box is its word.
+    pub measure: Option<RowMeasure>,
+}
+
+/// What a text layer measures of a row it hands over as one [`Word`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RowMeasure {
+    /// The width of the row's first word, in the word's own units.
+    pub first_word: f32,
+    /// The space between the row's first two words, where it has two.
+    pub word_space: Option<f32>,
 }
 
 impl Word {
     pub fn new(text: impl Into<String>, rect: [f32; 4], source: &str) -> Word {
-        Word { text: text.into(), rect, confidence: None, source: source.into(), bold: false }
+        Word { text: text.into(), rect, confidence: None, source: source.into(), bold: false, measure: None }
+    }
+
+    /// Set what the text layer measured of the row (builder style).
+    pub fn with_measure(mut self, measure: Option<RowMeasure>) -> Word {
+        self.measure = measure;
+        self
     }
 
     /// Set whether the word is in a bold face (builder style).

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use pdfcraft_cos::ObjRef;
-use pdfcraft_ocr::{Line, Rect, Region, RegionKind, Word, analyze_page, synthesize_with_lines};
+use pdfcraft_ocr::{Line, Rect, Region, RegionKind, RowMeasure, Word, analyze_page, synthesize_with_lines};
 
 pub use pdfcraft_compare::{Change, Comparison, Kind, Side};
 // How far Office export reads into form XObjects; `OfficeExport::truncated_pages` lists the pages
@@ -235,6 +235,8 @@ struct Piece {
     /// Whether the text is set in a bold face; `false` where the source has no face to say (a
     /// recognised page).
     bold: bool,
+    /// The first words of the text's first row, measured from its glyphs ([`pdfcraft_edit::RowWords`]).
+    words: Option<pdfcraft_edit::RowWords>,
 }
 
 /// Whether the synthesizer can read `piece`: it has text, in a box that is a box.
@@ -274,6 +276,11 @@ fn read_pieces(pieces: &[Piece], info: &pdfcraft_render::PageInfo, visible_rect:
             let r = visible_rect(p.rect);
             Word::new(p.text.clone(), [r[0] as f32, (page_height - r[3]) as f32, r[2] as f32, (page_height - r[1]) as f32], "text layer")
                 .with_bold(p.bold)
+                .with_measure(p.words.map(|words| {
+                    let first = visible_rect(words.first);
+                    let space = words.second.map(|second| (visible_rect(second)[0] - first[2]) as f32).filter(|space| *space > 0.0);
+                    RowMeasure { first_word: (first[2] - first[0]) as f32, word_space: space }
+                }))
         })
         .collect();
     let mut reading = Reading { page_height, paragraphs: Vec::new(), placed: vec![None; pieces.len()] };
@@ -413,7 +420,8 @@ fn synthesized_page(
     visible_rect: &dyn Fn([f64; 4]) -> [f64; 4],
     unit: f64,
 ) -> Vec<pdfcraft_export::Block> {
-    let pieces: Vec<Piece> = blocks.iter().map(|b| Piece { text: b.text.clone(), rect: b.rect, spaced: [false; 2], bold: false }).collect();
+    let pieces: Vec<Piece> =
+        blocks.iter().map(|b| Piece { text: b.text.clone(), rect: b.rect, spaced: [false; 2], bold: false, words: first_words(b) }).collect();
     let reading = read_pieces(&pieces, info, visible_rect);
     let page_height = reading.page_height;
     let mut sizes: Vec<f64> = blocks.iter().zip(&pieces).filter(|(_, p)| usable(p)).map(|(b, _)| b.size * unit).collect();
@@ -454,6 +462,11 @@ const MAX_CLASSIFIED_ROWS: usize = 4000;
 /// own test, `HEADING_SCALE`).
 const HEADING_SCALE: f64 = 1.2;
 
+/// The measured words of the first row of `b`.
+fn first_words(b: &pdfcraft_edit::TextBlock) -> Option<pdfcraft_edit::RowWords> {
+    b.row_words.first().copied().flatten()
+}
+
 /// A text block's visual rows as (text, box): the block's own rows where it knows their boxes, and
 /// the block as one row where it does not.
 fn rows_of(b: &pdfcraft_edit::TextBlock) -> Vec<Piece> {
@@ -463,7 +476,9 @@ fn rows_of(b: &pdfcraft_edit::TextBlock) -> Vec<Piece> {
         texts
             .into_iter()
             .zip(&b.row_rects)
-            .map(|(text, rect)| Piece {
+            .enumerate()
+            .map(|(row, (text, rect))| Piece {
+                words: b.row_words.get(row).copied().flatten(),
                 text: text.trim().to_string(),
                 rect: *rect,
                 spaced: [text.starts_with(char::is_whitespace), text.ends_with(char::is_whitespace)],
@@ -471,7 +486,7 @@ fn rows_of(b: &pdfcraft_edit::TextBlock) -> Vec<Piece> {
             })
             .collect()
     } else {
-        vec![Piece { text: b.text.clone(), rect: b.rect, spaced: [false; 2], bold }]
+        vec![Piece { text: b.text.clone(), rect: b.rect, spaced: [false; 2], bold, words: first_words(b) }]
     }
 }
 

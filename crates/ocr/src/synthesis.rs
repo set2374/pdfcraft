@@ -217,6 +217,11 @@ struct Placed {
     all_bold: bool,
     /// Whether any word of the line that has a letter or a digit is set in bold.
     any_bold: bool,
+    /// The width of the line's first word, measured: from its text layer's glyphs, or a recognised
+    /// word's own box; `None` where neither says.
+    first_word: Option<f32>,
+    /// The line's own word space: the text layer's, else the narrowest gap between its words.
+    word_space: Option<f32>,
     /// Whether the line stands further below the line before it in the list than the lines around
     /// them stand from each other: space was left there (a blank line, space after a paragraph).
     /// Known only once the lines it stands among are (see [`mark_blank_lines`]); false until then.
@@ -237,6 +242,36 @@ impl Placed {
         if text.trim().is_empty() {
             return None;
         }
+        let one_word = |word: &crate::Word| !word.text.contains(char::is_whitespace);
+        let width_of = |word: &crate::Word| {
+            let width = match word.measure {
+                Some(measure) => Some(measure.first_word),
+                None if one_word(word) => Some(word.rect[2] - word.rect[0]),
+                None => None,
+            };
+            width.filter(|width| width.is_finite() && *width > 0.0)
+        };
+        let height_of = |word: &crate::Word| word.rect[3] - word.rect[1];
+        let mut first_word = line.words.first().and_then(&width_of);
+        // A word split between pieces of a row (a superscript, a change of style) goes on with no
+        // space after the first piece.
+        for pair in line.words.windows(2) {
+            let [before, after] = pair else { break };
+            if !one_word(before) || after.rect[0] - before.rect[2] > 0.1 * height_of(before) {
+                break;
+            }
+            first_word = first_word.zip(width_of(after)).map(|(sum, more)| sum + more);
+        }
+        let word_space = line.words.first().and_then(|word| word.measure).and_then(|measure| measure.word_space).or_else(|| {
+            line.words
+                .windows(2)
+                .filter_map(|pair| {
+                    let [before, after] = pair else { return None };
+                    let gap = after.rect[0] - before.rect[2];
+                    (gap.is_finite() && gap > 0.1 * height_of(before)).then_some(gap)
+                })
+                .reduce(f32::min)
+        });
         let lettered = || line.words.iter().filter(|word| word.text.chars().any(char::is_alphanumeric));
         let (all_bold, any_bold) = (lettered().count() > 0 && lettered().all(|word| word.bold), lettered().any(|word| word.bold));
         let mut placed = Placed {
@@ -248,6 +283,8 @@ impl Placed {
             at_neighbour_edge: false,
             all_bold,
             any_bold,
+            first_word,
+            word_space,
             blank_above: false,
             column: None,
         };

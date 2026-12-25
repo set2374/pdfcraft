@@ -941,3 +941,24 @@ Root-Cause Review:
 - Fix strategy: hand the source's measured words on with the row they are of.
 - Regression test: `a_blocks_rows_carry_their_first_two_words` (a word split across two runs is one word; the space is the row's own).
 - Blast radius: a new field on `TextBlock`; no behaviour changes until something reads it. Not run here: no Rust build on this Mac.
+
+## A row's measured words reach the synthesizer: `crates/ocr/src/lib.rs` (RowMeasure), `crates/engine/src/compare.rs` (Piece, read_pieces), `crates/ocr/src/synthesis.rs` (Placed)
+
+Native-Code-First Review:
+- Need: the first word's width and the word space of each line, for the reader's next-word question.
+- Search: crates/engine/src/compare.rs (`rows_of`, `read_pieces`: one `Word` per row piece; the gutter and baseline logic is written over row pieces, so rows are not split into words), crates/ocr/src/lib.rs (`Word`, whose only struct literal is `Word::new`), crates/edit/src/text/blocks.rs (`TextBlock::row_words`), crates/ocr/Cargo.toml and crates/engine/Cargo.toml (no new dependency).
+- Native option: one optional field on `Word` set by a builder, as `bold` is; `Piece` carries the source boxes beside the row's flags; a recognised word already is one word, so its own box is its width.
+- Gap: nothing between the rows' glyph boxes and the synthesizer said how wide a row's first word is.
+- Decision: extend: `Word::measure`, `Piece::words`, two fields on `Placed` filled in `Placed::of`; a first word split between pieces (a superscript) is summed, and a row with neither a measure nor single words has no first-word width.
+- Duplication check: `Word::rect` is the row's box for a text page; `measure` is the only measure of the word inside it.
+
+Root-Cause Review:
+- Symptom: the synthesizer could not ask whether the next line's first word would have fitted on the line before without estimating its width.
+- Reproduction: engine tests.rs `a_text_pages_lines_end_where_the_next_word_would_have_fitted` (added with the rule).
+- Source: crates/engine/src/compare.rs, `read_pieces`: the word handed to synthesis for a row had the row's box and text and nothing about its words.
+- Root cause: the underlying evidence, each word's box, was not carried across the engine's boundary with the synthesizer.
+- Evidence: `TextLine::ink` is a box per word; `Word` had only the row's.
+- Scope: the class of text-page rows and recognised words; rows with no measure (right-to-left, no drawn word) keep the share test alone.
+- Fix strategy: carry the source's measure across the narrowest boundary, `Piece` to `Word` to `Placed`.
+- Regression test: the engine test above and the synthesis tests of the fit rule.
+- Blast radius: fields only; the reading changes with the rule that follows. Not run here: no Rust build on this Mac.
