@@ -1044,3 +1044,22 @@ Root-Cause Review:
 - Fix strategy: give the reading the source geometry of what is drawn, so every edge built from it follows.
 - Regression test: an engine test fixture whose rows carry typed spaces past the edge a line wraps against.
 - Blast radius: a run that follows typed spaces on its row is now seen across a gap, which can cut a row into two lines; right-to-left rows keep the old box.
+
+## A caption block is cut wherever the reading decided a break
+
+Reuse Review:
+- Need: the engine must cut a caption block where the synthesizer ended a paragraph on purpose.
+- Search: crates/ocr/src/synthesis.rs:1120 (caption lines and the existing flag), crates/engine/src/compare.rs:600 (the block kept whole), crates/export/src/layout.rs:732, and installed dependencies in crates/engine/Cargo.toml.
+- Native option: the flag the synthesizer already hands the engine.
+- Gap: it was set only for lines with a column of their own.
+- Decision: extend the flag to every judged line and rename it for what it says.
+- Duplication check: the engine asks no line question of its own.
+
+Root-Cause Review:
+- Symptom: a name line and the line under it stayed one paragraph though the synthesizer read two.
+- Root cause: the flag's source condition was narrower than the decision it stands for, so the decision did not reach the engine.
+- Evidence: the diagnostic run shows the reading ending the line and the flag unset, and the export given one block.
+- Scope: the class of caption blocks holding several paragraphs; lines the reading does not judge keep their block unless a measured column shows room.
+- Fix strategy: carry the source decision itself to the caller.
+- Regression test: an engine test fixture with a name that has nothing beside it, and a capitals title as the counterexample.
+- Blast radius: a caption block is now also cut where the reading ends a paragraph for indent, spacing or weight.

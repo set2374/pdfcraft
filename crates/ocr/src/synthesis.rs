@@ -86,10 +86,11 @@ pub struct Paragraph {
     /// Whether the paragraph is centred in the text column: set for the headings and point
     /// labels that stand there, which court papers centre, and for nothing else.
     pub centred: bool,
-    /// Whether, in a caption, the line before the paragraph's first one was ended by its writer: the
-    /// next word would have fitted on it, measured in its own column. A caller that otherwise keeps
-    /// a caption's block whole cuts it there.
-    pub after_line_end: bool,
+    /// Whether, in a caption, the reading decided that the line before the paragraph's first one is
+    /// not continued by it: where the lines are judged ([`continues`]), by that answer, and where
+    /// they are not (a line that opens with capitals), only by the next word having had room in the
+    /// line's own column. A caller that otherwise keeps a caption's block whole cuts it there.
+    pub decided_break: bool,
 }
 
 /// A heading's line height relative to the body's: at least this much taller, which is the
@@ -1119,14 +1120,17 @@ impl Builder<'_> {
     /// capitals wrapped is the question of whether the next word would have fitted.
     fn caption_lines(&mut self, block: ParagraphKind, lines: &[Placed]) {
         let mut start = 0usize;
+        let mut decided_break = false;
         for index in 1..=lines.len() {
-            let continued = match (lines.get(start), index.checked_sub(1).and_then(|before| lines.get(before)), lines.get(index)) {
-                (Some(first), Some(prev), Some(line)) => {
-                    matches!(role_of(first, self.frame), Role::Plain | Role::Numbered(_)) && continues(first, prev, line, self.frame)
+            let before = index.checked_sub(1).and_then(|before| lines.get(before));
+            // `None` where the lines are not judged at all.
+            let continued = match (lines.get(start), before, lines.get(index)) {
+                (Some(first), Some(prev), Some(line)) if matches!(role_of(first, self.frame), Role::Plain | Role::Numbered(_)) => {
+                    Some(continues(first, prev, line, self.frame))
                 }
-                _ => false,
+                _ => None,
             };
-            if continued {
+            if continued == Some(true) {
                 continue;
             }
             let Some(run) = lines.get(start..index) else { continue };
@@ -1136,15 +1140,15 @@ impl Builder<'_> {
                 .reduce(|a, b| a.union(b))
                 .unwrap_or(self.rect);
             self.push(block, run_text(run), None, run);
-            // Only a line with a column of its own (text beside it) says whether it ended: a caption
-            // title's lines, with nothing beside them, have no measure to be judged by.
-            let ended_before =
-                start.checked_sub(1).and_then(|before| lines.get(before)).zip(run.first()).is_some_and(|(before, first)| {
+            if let Some(paragraph) = self.out.last_mut() {
+                paragraph.decided_break = decided_break;
+            }
+            // Where the lines are not judged, only a line with a column of its own (text beside it)
+            // says whether it ended: a title with nothing beside it has no measure to be judged by.
+            decided_break = continued == Some(false)
+                || before.zip(lines.get(index)).is_some_and(|(before, first)| {
                     before.column.is_some() && first.top > before.top && room_for_next_word(before, first, self.frame)
                 });
-            if ended_before && let Some(paragraph) = self.out.last_mut() {
-                paragraph.after_line_end = true;
-            }
             start = index;
         }
     }
@@ -1199,7 +1203,7 @@ impl Builder<'_> {
         let bold = matches!(kind, ParagraphKind::SectionHeading { .. } | ParagraphKind::PointHeading { .. } | ParagraphKind::PointLabel);
         let heading = matches!(kind, ParagraphKind::SectionHeading { .. } | ParagraphKind::PointHeading { .. } | ParagraphKind::PointLabel);
         let centred = heading && lines.first().is_some_and(|line| self.frame.centred(line));
-        self.out.push(Paragraph { kind, text, number, bold, indent_left, indent_first, line_spacing, centred, after_line_end: false });
+        self.out.push(Paragraph { kind, text, number, bold, indent_left, indent_first, line_spacing, centred, decided_break: false });
         self.rects.push(self.rect);
         self.members.push(lines.iter().map(|line| crate::page_layout::Rect::new(line.left, line.top, line.right, line.bottom)).collect());
         self.after_point_label = kind == ParagraphKind::PointLabel;
@@ -1877,7 +1881,7 @@ mod tests {
             region(RegionKind::Text, 1, [260.0, 276.0, 292.0].iter().map(|top| words_at(BODY_LINE, LEFT, *top, BODY)).collect()),
         ];
         let paragraphs = synthesize(&regions);
-        let flag = |text: &str| paragraphs.iter().find(|p| p.text == text).map(|p| p.after_line_end);
+        let flag = |text: &str| paragraphs.iter().find(|p| p.text == text).map(|p| p.decided_break);
         assert_eq!(flag("LLC,"), Some(true), "{paragraphs:?}");
         assert_eq!(flag("MEETING"), Some(false), "{paragraphs:?}");
     }

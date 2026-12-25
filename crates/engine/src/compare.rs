@@ -610,10 +610,10 @@ fn native_blocks(
         }
         // A caption's lines are cells of a table, each a paragraph of the grouping's own: a title
         // that wraps in its cell is the one block the grouping made of it, cut only where the
-        // synthesizer found a line ended in its cell (the next word would have fitted on it).
+        // synthesizer decided a row does not continue the one before it.
         if placed(at).is_some_and(|(p, _, r)| r.paragraphs.get(p).is_some_and(|(para, _, _)| para.kind == ParagraphKind::CaptionColumn)) {
             let ends = |row: usize| {
-                placed(at + row).is_some_and(|(p, first, r)| first && r.paragraphs.get(p).is_some_and(|(para, _, _)| para.after_line_end))
+                placed(at + row).is_some_and(|(p, first, r)| first && r.paragraphs.get(p).is_some_and(|(para, _, _)| para.decided_break))
             };
             let mut cuts = vec![0];
             cuts.extend((1..count).filter(|row| ends(*row)));

@@ -8519,6 +8519,36 @@ fn a_caption_cells_block_is_cut_where_a_line_ended() {
     assert!(wrapped.iter().any(|t| t == "Marlowe Brookfield Supply Company and Sons Alder Partners,"), "{wrapped:?}");
 }
 
+/// A caption's name lines with nothing beside them have no column, and the reading still says where
+/// one ended: the page's block holding both is cut there. A title of capitals, which the reading
+/// does not judge line by line, stays the one block.
+#[test]
+fn a_caption_block_is_cut_where_the_reading_ends_a_name_with_nothing_beside_it() {
+    use pdfcraft_export::ParagraphKind;
+    let mut lines = vec![
+        ("SUPREME COURT OF THE STATE OF NEW YORK", 12.0, 72.0, 72.0, false),
+        ("COUNTY OF NEW YORK", 12.0, 72.0, 86.0, false),
+        ("Marlowe Brookfield Supply", 12.0, 72.0, 169.0, false),
+        ("LLC,", 12.0, 72.0, 183.0, false),
+        ("Plaintiff,", 12.0, 140.0, 197.0, false),
+        ("- against -", 12.0, 100.0, 212.0, false),
+        ("JANE ROE,", 12.0, 72.0, 226.0, false),
+        ("NOTICE OF", 12.0, 338.0, 113.0, false),
+        ("MOTION", 12.0, 338.0, 127.0, false),
+    ];
+    let body = [
+        "The moving papers set out the facts and the law in full, and the motion",
+        "should be granted as asked in the notice of motion, with the costs of the",
+    ];
+    lines.extend(body.iter().enumerate().map(|(i, text)| (*text, 12.0, 72.0, 314.0 + 14.0 * i as f64, false)));
+    let mut s = Session::new();
+    let id = s.open("name.pdf", None, Arc::new(lines_pdf(&lines)), None).unwrap();
+    let page = s.get(id).unwrap().export_pages().remove(0);
+    let texts: Vec<&str> = page.blocks.iter().filter(|b| b.kind == ParagraphKind::CaptionColumn).map(|b| b.text.as_str()).collect();
+    assert!(texts.contains(&"Marlowe Brookfield Supply") && texts.contains(&"LLC,"), "{texts:?}");
+    assert!(texts.iter().any(|t| t.contains("NOTICE OF MOTION")), "{texts:?}");
+}
+
 /// A page with real visible text keeps its own text and formatting, and the structure the OCR
 /// reading gives a scan's paragraphs: a two-column caption's lines are the caption's columns, the
 /// large centred all-capitals line is a heading, the text under it is body text. Wherever the
