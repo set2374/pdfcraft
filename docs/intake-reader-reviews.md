@@ -1120,3 +1120,22 @@ Root-Cause Review:
 - Fix strategy: let the measured source evidence decide in the rule and in the ended test, and read a run that goes on in mixed case as text.
 - Regression test: a unit test fixture of a name changing case and back, with a capitals line that had room as the counterexample.
 - Blast radius: a full-width line of plain capitals set close above text at the same edge, with no room for its first word, now joins it.
+
+## A line past every edge has no measured room
+
+Reuse Review:
+- Need: tell a line whose next word did not fit from a line with no room measured at all.
+- Search: crates/ocr/src/synthesis.rs:857 (the case-change rule) and :924 (the room), and installed dependencies in crates/ocr/Cargo.toml.
+- Native option: the existing edge search and the word measure.
+- Gap: its answer was yes or no, so no edge read as no room, a wrap.
+- Decision: extend the one search to say when it has no answer.
+- Duplication check: the same edges, searched in one place.
+
+Root-Cause Review:
+- Symptom: a name line and the address line under it became one paragraph.
+- Root cause: with no edge at or past the line's end, the source fell back to the page edge behind it, so an unknown room was read as none and a wrap was claimed that the geometry never showed.
+- Evidence: on a measured page the joined line ends past the body's justified edge, while the same line elsewhere, inside its edge, is cut.
+- Scope: the class of lines past every known edge. The rule for a paragraph opening in capitals now needs the measure to show the wrap; paragraphs opening in mixed case are as before.
+- Fix strategy: give the source answer three values and let the new rule act only on a shown wrap.
+- Regression test: a unit test fixture with a capitals name past the body's edge over an address line; the case-change fixture stays.
+- Blast radius: a capitals paragraph whose line runs past every edge is no longer joined across a change of case.

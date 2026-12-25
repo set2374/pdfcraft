@@ -861,12 +861,12 @@ fn continues(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> boo
     // line of capitals (or out of one) goes on with it, whatever the capitals' own shape and whichever
     // of the two the paragraph opened with: a change of letter case ends nothing. A bold line is a
     // heading by its weight and is left to the rule above. Whether a line wrapped is the question of
-    // whether the next word would have fitted; where that word has no measure, a paragraph that opens
-    // with a line of capitals is not taken for body text (a sender's name above its address is the
-    // same shape).
+    // whether the next word would have fitted; a paragraph that opens with a line of capitals is taken
+    // for body text only where the measure shows the line wrapped, and where nothing measures it is not
+    // (a sender's name above its address is the same shape).
     let heading_like = |role: Role| matches!(role, Role::Heading | Role::Label);
     let body = matches!(role_of(first, frame), Role::Plain | Role::Numbered(_));
-    if (body || line.first_word.is_some())
+    if (body || next_word_fits(prev, line, frame) == Some(false))
         && (heading_like(line_role) || heading_like(prev_role))
         && matches!(line_role, Role::Plain | Role::Heading | Role::Label)
         && !(line.all_bold && !prev.any_bold)
@@ -919,10 +919,11 @@ fn wrapped_into(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
 /// is what is left between the line's right end and the nearest right edge at or past it: that of the
 /// column bounded by the text beside it (else the edge three lines of its stack end at), the page's,
 /// or one the document's pages share. The nearest can only shrink the room, so it errs toward a line
-/// that wrapped. A word with no measure gives no answer, and the share of the column the line fills
-/// ([`Frame::short`]) stands alone.
-fn room_for_next_word(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
-    let Some(needed) = next_word_needs(prev, line) else { return false };
+/// that wrapped. `None` for a word with no measure and for a line that reaches past every edge: no
+/// room is measured there, and the share of the column the line fills ([`Frame::short`]) stands
+/// alone.
+fn next_word_fits(prev: &Placed, line: &Placed, frame: &Frame) -> Option<bool> {
+    let needed = next_word_needs(prev, line)?;
     let tolerance = EDGE_SHARE * frame.body_height;
     let right = prev
         .column
@@ -932,9 +933,14 @@ fn room_for_next_word(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
         .chain([frame.right])
         .chain(frame.document_edges.iter().copied())
         .filter(|edge| *edge >= prev.right - tolerance)
-        .reduce(f32::min)
-        .unwrap_or(frame.right);
-    right - prev.right > needed
+        .reduce(f32::min)?;
+    Some(right - prev.right > needed)
+}
+
+/// Whether the measure shows room for the first word of `line` on the end of `prev`
+/// ([`next_word_fits`]).
+fn room_for_next_word(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
+    next_word_fits(prev, line, frame) == Some(true)
 }
 
 /// The room the first word of `line` needs on the end of `prev`: its width and the space before it;
@@ -1990,6 +1996,20 @@ mod tests {
         let ended = cell(LEFT + 90.0);
         assert!(ended.iter().any(|p| p.text.ends_with("WILLOW HARBOR")), "{ended:?}");
         assert!(ended.iter().any(|p| p.text.starts_with("LANTERN, as Keeper")), "{ended:?}");
+    }
+
+    /// A block whose first line runs past the body's edge has no measured room on that line: no wrap
+    /// is shown, so the address under a name in capitals is a line of its own.
+    #[test]
+    fn a_line_past_every_edge_shows_no_wrap() {
+        let edge = LEFT + 378.0;
+        let left = LEFT + 207.0;
+        let mut rows: Vec<Vec<Word>> = [100.0, 116.0, 132.0].iter().map(|top| fitted(BODY_LINE, LEFT, edge, *top)).collect();
+        rows.push(fitted("HARBOR WILLOW KEEPERS", left, edge + 10.0, 180.0));
+        rows.push(words_at("400 Garden Court", left, 196.0, BODY));
+        let texts: Vec<String> = synthesize(&[region(RegionKind::Text, 0, rows)]).into_iter().map(|p| p.text).collect();
+        assert!(texts.iter().any(|text| text == "HARBOR WILLOW KEEPERS"), "{texts:?}");
+        assert!(texts.iter().any(|text| text == "400 Garden Court"), "{texts:?}");
     }
 
     /// A page whose body runs past the margin (a negative indent) shares its edge with its own lines,
