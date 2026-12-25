@@ -18,10 +18,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  READER_SHA: 4baf4c6c7fee4ea693798e16afa7fe16804d2afd
+  READER_SHA: f14eabddbba9bee6fdfa50f387fd92de0bf9603a
   RUST_TOOLCHAIN: "1.99.1"
   MACOSX_DEPLOYMENT_TARGET: "11.0"
-  PDFCRAFT_BUILD_LABEL: intake.4baf4c6
+  PDFCRAFT_BUILD_LABEL: intake.f14eabd
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: "0"
 
