@@ -36,6 +36,7 @@ fn row_words(row: &[usize], lines: &[TextLine]) -> Option<RowWords> {
         }
         for ink in &line.ink {
             let (lo, hi) = along(ink);
+            let found = words.len();
             match words.last_mut() {
                 // Two runs with no space between them are one word: a space is far wider than a tenth
                 // of the size.
@@ -43,7 +44,7 @@ fn row_words(row: &[usize], lines: &[TextLine]) -> Option<RowWords> {
                     *word = union(*word, *ink);
                     *end = end.max(hi);
                 }
-                _ if words.len() >= 2 => break,
+                _ if found >= 2 => break,
                 _ => words.push((*ink, hi)),
             }
         }
