@@ -857,15 +857,16 @@ fn continues(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> boo
     }
     let (prev_role, line_role) = (role_of(prev, frame), role_of(line, frame));
     // A heading is set apart from the text before it: it never begins on the line a wrapped line runs
-    // into. Capitals in a name or a caption are the typeface of the text, so inside a paragraph of
-    // body text a line that wrapped into a line of capitals (or out of one) goes on with it, whatever
-    // the capitals' own shape. A bold line is a heading by its weight and is left to the rule above.
-    // A paragraph that opens with a line of capitals is not taken for body text: whether such a line
-    // wrapped is the question of whether the next word would have fitted, which a text row cannot say
-    // (a sender's name above its address is the same shape).
+    // into. Capitals in a name or a caption are the typeface of the text, so a line that wrapped into a
+    // line of capitals (or out of one) goes on with it, whatever the capitals' own shape and whichever
+    // of the two the paragraph opened with: a change of letter case ends nothing. A bold line is a
+    // heading by its weight and is left to the rule above. Whether a line wrapped is the question of
+    // whether the next word would have fitted; where that word has no measure, a paragraph that opens
+    // with a line of capitals is not taken for body text (a sender's name above its address is the
+    // same shape).
     let heading_like = |role: Role| matches!(role, Role::Heading | Role::Label);
     let body = matches!(role_of(first, frame), Role::Plain | Role::Numbered(_));
-    if body
+    if (body || line.first_word.is_some())
         && (heading_like(line_role) || heading_like(prev_role))
         && matches!(line_role, Role::Plain | Role::Heading | Role::Label)
         && !(line.all_bold && !prev.any_bold)
@@ -921,8 +922,7 @@ fn wrapped_into(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
 /// that wrapped. A word with no measure gives no answer, and the share of the column the line fills
 /// ([`Frame::short`]) stands alone.
 fn room_for_next_word(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
-    let Some(word) = line.first_word else { return false };
-    let space = prev.word_space.unwrap_or(0.25 * prev.height());
+    let Some(needed) = next_word_needs(prev, line) else { return false };
     let tolerance = EDGE_SHARE * frame.body_height;
     let right = prev
         .column
@@ -934,14 +934,23 @@ fn room_for_next_word(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
         .filter(|edge| *edge >= prev.right - tolerance)
         .reduce(f32::min)
         .unwrap_or(frame.right);
-    right - prev.right > word + space
+    right - prev.right > needed
 }
 
-/// Whether the line before `line` ended: it stops well short of its column ([`Frame::short`]), or
-/// the first word of `line` would have fitted on its end ([`room_for_next_word`]), which the share
-/// of the column a line fills only proxies for.
+/// The room the first word of `line` needs on the end of `prev`: its width and the space before it;
+/// `None` where it has no measure.
+fn next_word_needs(prev: &Placed, line: &Placed) -> Option<f32> {
+    line.first_word.map(|word| word + prev.word_space.unwrap_or(0.25 * prev.height()))
+}
+
+/// Whether the line before `line` ended: the first word of `line` would have fitted on its end
+/// ([`room_for_next_word`]), or it stops well short of its column ([`Frame::short`]). The share of
+/// the column a line fills only stands for the measure: a line whose next word is too wide for all
+/// the room its column has left was not ended by being short, it wrapped.
 fn ended(prev: &Placed, line: &Placed, frame: &Frame) -> bool {
-    frame.short(prev) || room_for_next_word(prev, line, frame)
+    let right = prev.column.map_or(frame.right, |(_, right)| right);
+    let too_wide = next_word_needs(prev, line).is_some_and(|needed| needed >= right - prev.right);
+    (frame.short(prev) && !too_wide) || room_for_next_word(prev, line, frame)
 }
 
 /// Whether `line`, which stands left of the line before it, is no line of that paragraph. A
@@ -1200,12 +1209,15 @@ impl Builder<'_> {
         let Some(run) = lines.get(start..end) else { return };
         let Some(first) = run.first() else { return };
         let height = first.height();
+        // A paragraph that opens in capitals and goes on in mixed case is text, not a heading.
+        let heading = run.iter().all(|line| role_of(line, self.frame) != Role::Plain || capitals_word(&line.text));
         let (kind, number, text) = match role_of(first, self.frame) {
             Role::Numbered(number) => (ParagraphKind::Numbered(Decimal), Some(number), numbered_text(run)),
             Role::PointLabel => (ParagraphKind::PointLabel, None, run_text(run)),
             Role::Signature => (ParagraphKind::Signature, None, run_text(run)),
             Role::Exhibit => (ParagraphKind::Exhibit, None, run_text(run)),
-            Role::Heading | Role::Label => (self.heading_kind(), None, run_text(run)),
+            Role::Heading | Role::Label if heading => (self.heading_kind(), None, run_text(run)),
+            Role::Heading | Role::Label => (ParagraphKind::Body, None, run_text(run)),
             Role::Plain => (ParagraphKind::Body, None, run_text(run)),
         };
         self.push(kind, text, number, run);
@@ -1942,6 +1954,42 @@ mod tests {
         // A word that fits before the cell's edge was held back by the writer: the line ended.
         let ended = cell("At Orchard");
         assert!(ended.iter().any(|text| text == "Harbor Willow Garden"), "{ended:?}");
+    }
+
+    /// A name in capitals that wraps into mixed case and back is one paragraph of text: a change of
+    /// letter case ends nothing, and neither does a short line whose next word is too wide for it.
+    /// A line of capitals with room for the next word was ended, and so was the line before a label.
+    #[test]
+    fn a_wrapped_line_changing_case_stays_in_its_paragraph() {
+        let edge = LEFT + 220.0;
+        let cell = |second: f32| {
+            let regions = [
+                region(
+                    RegionKind::Text,
+                    0,
+                    vec![
+                        fitted("BRIDGEWATER ASH GLEN LANTERN", LEFT, edge - 15.0, 200.0),
+                        fitted("MEADOW HOLLOW WILLOW HARBOR", LEFT, second, 216.0),
+                        fitted("LANTERN, as Keeper of the", LEFT, LEFT + 150.0, 232.0),
+                        fitted("BRIDGEWATER DUNE MAPLE", LEFT, LEFT + 180.0, 248.0),
+                        words_at("MEADOW Hall,", LEFT, 264.0, BODY),
+                        fitted("Applicant,", edge - 60.0, edge, 280.0),
+                        fitted("Respondents.", edge - 80.0, edge, 296.0),
+                        words_at("REF ONE", edge + 11.0, 200.0, BODY),
+                        words_at("NOTICE", edge + 11.0, 216.0, BODY),
+                    ],
+                ),
+                region(RegionKind::Text, 1, [340.0, 356.0, 372.0].iter().map(|top| words_at(BODY_LINE, LEFT, *top, BODY)).collect()),
+            ];
+            synthesize(&regions)
+        };
+        let name = "BRIDGEWATER ASH GLEN LANTERN MEADOW HOLLOW WILLOW HARBOR LANTERN, as Keeper of the BRIDGEWATER DUNE MAPLE MEADOW Hall,";
+        let wrapped = cell(edge - 7.0);
+        assert!(wrapped.iter().any(|p| p.text == name && p.kind == ParagraphKind::Body), "{wrapped:?}");
+        assert!(wrapped.iter().any(|p| p.text == "Applicant,"), "{wrapped:?}");
+        let ended = cell(LEFT + 90.0);
+        assert!(ended.iter().any(|p| p.text.ends_with("WILLOW HARBOR")), "{ended:?}");
+        assert!(ended.iter().any(|p| p.text.starts_with("LANTERN, as Keeper")), "{ended:?}");
     }
 
     /// A page whose body runs past the margin (a negative indent) shares its edge with its own lines,

@@ -1101,3 +1101,22 @@ Root-Cause Review:
 - Fix strategy: take the source edge from the column's own lines.
 - Regression test: a unit test fixture with a wrap the old edge read as an ending, and a short next word as the counterexample.
 - Blast radius: two lines that end together by chance, with different starts, at a cell's furthest reach would be read as its edge and join an ended line.
+
+## A change of letter case ends no paragraph
+
+Reuse Review:
+- Need: a wrapped line that changes between capitals and mixed case stays with the line before it.
+- Search: crates/ocr/src/synthesis.rs:828 (the continue rule), :943 (the ended test), :898 (the next-word room) and :1200 (the kind of a run), and installed dependencies in crates/ocr/Cargo.toml.
+- Native option: the rule that already joins a wrapped line into or out of capitals, and the measured next word.
+- Gap: that rule applied only to a paragraph opening in mixed case, and a short line ended whatever the next word's width.
+- Decision: extend the existing rule to any measured line and let the measure qualify the short line.
+- Duplication check: no new test of wrapping; the word's room is read by one helper.
+
+Root-Cause Review:
+- Symptom: a wrapped name was cut wherever it changed letter case.
+- Root cause: two stand-ins kept from before words were measured outranked the measure, letter case as the sign of a heading and the share of the column as the sign of an ending, so the invariant that a line wraps when the next word does not fit did not hold.
+- Evidence: invented captions exported by an office suite show the cuts at each change of case, with less room than the next word on the line above.
+- Scope: the class of wrapped lines on any page, caption cells or body. Lines with no measure keep the old rules, and punctuation that ends a sentence still ends the line for this rule.
+- Fix strategy: let the measured source evidence decide in the rule and in the ended test, and read a run that goes on in mixed case as text.
+- Regression test: a unit test fixture of a name changing case and back, with a capitals line that had room as the counterexample.
+- Blast radius: a full-width line of plain capitals set close above text at the same edge, with no room for its first word, now joins it.
