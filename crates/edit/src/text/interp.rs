@@ -552,6 +552,16 @@ fn typical_tracking(gaps: &mut [f64], limit: f64) -> f64 {
     gaps.get(at).copied().filter(|n| n.is_finite() && *n <= limit).unwrap_or(0.0).max(0.0)
 }
 
+/// Whether a glyph shows nothing: by what it reads as, and by its code only where it reads as
+/// nothing. A subset font gives its codes to whichever glyphs it kept, so code 32 can be a letter,
+/// though word spacing still applies to it (ISO 32000-2 §9.3.3).
+fn blank_glyph(metrics: &Metrics, code: u32, len: usize, shown: Option<&str>) -> bool {
+    match shown {
+        Some(text) if !text.is_empty() => text.chars().all(char::is_whitespace),
+        _ => metrics.is_space(code, len),
+    }
+}
+
 fn tj_tracking(pieces: &[Object], metrics: &Metrics, size: f64, scale: f64) -> f64 {
     let mut gaps = Vec::new();
     let mut previous = false;
@@ -559,7 +569,7 @@ fn tj_tracking(pieces: &[Object], metrics: &Metrics, size: f64, scale: f64) -> f
     for piece in pieces {
         if let Object::String(s) = piece {
             for (code, len) in metrics.codes(&s.bytes) {
-                let blank = metrics.is_space(code, len) || metrics.text_of(code).is_some_and(|t| !t.is_empty() && t.chars().all(char::is_whitespace));
+                let blank = blank_glyph(metrics, code, len, metrics.text_of(code).as_deref());
                 if previous && !blank {
                     gaps.push(gap);
                 }
@@ -812,7 +822,7 @@ fn show_text(op: &Op, i: usize, state: &mut TextRunState<'_>) -> Result<(), Edit
                 for (code, len) in m.codes(&s.bytes) {
                     glyph_count = glyph_count.saturating_add(1);
                     let shown = m.text_of(code);
-                    let blank = m.is_space(code, len) || shown.as_deref().is_some_and(|t| !t.is_empty() && t.chars().all(char::is_whitespace));
+                    let blank = blank_glyph(m, code, len, shown.as_deref());
                     // A space glyph right after a gap that read as a space is that space:
                     // LibreOffice stretches a justified line on both sides of each space glyph.
                     let after_gap = std::mem::take(&mut gap_space);

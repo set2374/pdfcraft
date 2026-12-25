@@ -1063,3 +1063,22 @@ Root-Cause Review:
 - Fix strategy: carry the source decision itself to the caller.
 - Regression test: an engine test fixture with a name that has nothing beside it, and a capitals title as the counterexample.
 - Blast radius: a caption block is now also cut where the reading ends a paragraph for indent, spacing or weight.
+
+## A glyph is blank by what it reads as
+
+Reuse Review:
+- Need: tell a drawn letter from a space when the word boxes of a row are built.
+- Search: crates/edit/src/text/interp.rs:560 and :815 (the two blank tests), crates/fonts/src/pdf.rs:1159 (is_space and text_of), and installed dependencies in crates/edit/Cargo.toml.
+- Native option: the font metrics already give each code its text.
+- Gap: the code alone also made a glyph blank, whatever it read as.
+- Decision: extend the interpreter with one shared test that both places call.
+- Duplication check: it replaces two copies of the same expression.
+
+Root-Cause Review:
+- Symptom: a wrapped cell line was cut from the line before it.
+- Root cause: the word boxes treated character code 32 as a space, an invariant that holds only for word spacing; a subset font may give that code to a letter, so the letter was left out of the measured word and the word looked narrow enough to have fitted.
+- Evidence: in an invented Word table the font's ToUnicode map gives code 32 a capital letter, and the measured first word was short by exactly that letter's width, with the line's left end moved right by the same amount.
+- Scope: the class of word boxes, measured word widths and line ends on text pages with such fonts; word spacing still follows the code. The room in a cell is still measured to where the text beside begins, which is past the cell's own edge; that is a separate open limit.
+- Fix strategy: correct the source test of blankness, so every measure built on the boxes follows.
+- Regression test: a unit test fixture with a letter at code 32, and a plain space at code 32 as the counterexample.
+- Blast radius: rows that began or ended with such a letter now measure wider; fonts without a map behave as before.

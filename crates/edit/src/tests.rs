@@ -1800,6 +1800,40 @@ fn text_page(content: &str) -> Document {
     Document::open(Arc::new(out)).unwrap()
 }
 
+/// A subset font may give code 32 to a letter: the letter is part of its word, measured with it.
+/// Where code 32 reads as a space it is one, and the word starts after it.
+#[test]
+fn a_letter_at_code_32_is_part_of_its_word() {
+    let content = "BT /F9 12 Tf 1 0 0 1 72 700 Tm ( ab) Tj ET";
+    let mut doc = text_page(content);
+    let unicode = doc.add(Object::Stream(Stream::flate(
+        Dict::new(),
+        b"1 begincodespacerange <00> <FF> endcodespacerange 3 beginbfchar <20> <004A> <61> <0061> <62> <0062> endbfchar",
+    )));
+    let font = Dict::from_iter([
+        (b"Type".to_vec(), Object::name("Font")),
+        (b"Subtype".to_vec(), Object::name("TrueType")),
+        (b"BaseFont".to_vec(), Object::name("ABCDEF+SampleSerif")),
+        (b"FirstChar".to_vec(), Object::Int(32)),
+        (b"LastChar".to_vec(), Object::Int(98)),
+        (b"Widths".to_vec(), Object::Array(vec![Object::Int(500); 67])),
+        (b"ToUnicode".to_vec(), Object::Ref(unicode)),
+    ]);
+    let page = pdfcraft_model::pages(&doc)[0].obj;
+    let fonts = Dict::from_iter([(b"F9".to_vec(), Object::Dict(font))]);
+    doc.update_dict(page, |d| d.set(b"Resources".to_vec(), Object::Dict(Dict::from_iter([(b"Font".to_vec(), Object::Dict(fonts))])))).unwrap();
+    let words = |doc: &Document| {
+        let blocks = text::reading_blocks(doc, 0).unwrap();
+        blocks.first().map(|block| (block.text.clone(), block.row_words.first().copied().flatten().unwrap()))
+    };
+    let (text, subset) = words(&doc).unwrap();
+    assert_eq!(text, "Jab");
+    assert!((subset.first[0] - 72.0).abs() < 0.01 && (subset.first[2] - 90.0).abs() < 0.01, "{subset:?}");
+    assert!(subset.second.is_none(), "{subset:?}");
+    let (_, plain) = words(&text_page("BT /F1 12 Tf 1 0 0 1 72 700 Tm ( ab) Tj ET")).unwrap();
+    assert!((plain.first[0] - 72.0 - pdfcraft_fonts::helvetica_width(" ", 12.0)).abs() < 0.01, "{plain:?}");
+}
+
 /// ISO 32000-2 §9.6.4: an Edit-text line set in a Type 3 bitmap font is as high as the boxes its
 /// glyphs declare with `d1`, whatever its `/FontBBox` says and whichever way its font matrix
 /// turns glyph space, so two lines 8 points apart are two lines with 7-point boxes, not slivers.
