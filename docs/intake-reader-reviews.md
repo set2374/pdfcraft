@@ -1004,3 +1004,24 @@ Root-Cause Review:
 - Fix strategy: supply the source of the measure, the edge the pages share, and take the nearest one.
 - Regression test: the two tests above.
 - Blast radius: a margin that two pages share by chance (a block two pages set to the same place) is a measure for every page: it can only join. Not run here: no Rust build on this Mac.
+
+## A caption cell's block is cut where a line ended: `crates/engine/src/compare.rs` (native_blocks), `crates/ocr/src/synthesis.rs` (caption_lines, Paragraph::after_line_end)
+
+Native-Code-First Review:
+- Need: the caption's cell to be cut where the reader found a line ended, without cutting a title's wrapped lines.
+- Search: crates/engine/src/compare.rs (`native_blocks`: a block whose first row is a caption column line is kept as one group), crates/ocr/src/synthesis.rs (`caption_lines`, `room_for_next_word`, `mark_columns`), crates/export/src/layout.rs (`caption_lines`, which joins the blocks of one `paragraph` across rows: only blocks the reader gave one paragraph), crates/ocr/Cargo.toml (no new dependency).
+- Native option: the fit test and the column `mark_columns` gives, which the synthesizer already asks of a cell's lines.
+- Gap: the synthesizer's paragraphs could not reach a block the engine keeps whole: the engine ignored them for a caption column, and no answer of the synthesizer said which boundaries it was sure of.
+- Decision: extend: one `bool` on `Paragraph`, set in `caption_lines` when the line before has a column and the next word would have fitted on it; the engine cuts its whole-block group at those rows.
+- Duplication check: one question (`room_for_next_word`), asked by the synthesizer; the engine only reads the answer.
+
+Root-Cause Review:
+- Symptom: a name's line in a cell and the short line under it (a company's suffix) read as one paragraph, though the line had room for the suffix.
+- Reproduction: synthesis.rs `a_cell_line_with_room_for_the_next_word_says_it_ended` and engine tests.rs `a_caption_cells_block_is_cut_where_a_line_ended`.
+- Source: crates/engine/src/compare.rs, `native_blocks`: for a block whose first row is a caption column line, the groups were replaced by one over the whole block.
+- Root cause: the underlying assumption, that the block the grouping made is the cell's paragraph, held while the synthesizer made every caption line its own paragraph and had nothing to say about which wrapped; since it judges whether a line ended in its cell, the block's rows can be two paragraphs, and the whole-block group discarded that.
+- Evidence: geometry only: a name line from 77 to 333 in a column ending at 381 (the text of the right cell), a word of about 20 to 25 points under it: room 48.
+- Scope: the class of caption column blocks: cut only where the line before has a column of its own (text beside it) and the next word fits; a title with nothing beside it keeps its block whole, and every other block is as before.
+- Fix strategy: carry the synthesizer's answer to the engine and cut there.
+- Regression test: the two tests above.
+- Blast radius: a cell's block whose lines end with room for the next word becomes several cell paragraphs. Not run here: no Rust build on this Mac.

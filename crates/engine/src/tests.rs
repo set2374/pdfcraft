@@ -8485,6 +8485,40 @@ fn lines_pdf(lines: &[(&str, f64, f64, f64, bool)]) -> Vec<u8> {
     pdf
 }
 
+/// In a caption cell a name's line with room for the next word ended, though the page's own block
+/// holds it with the line under it; a line the next word would not have fitted on wrapped, and the
+/// block stays one paragraph.
+#[test]
+fn a_caption_cells_block_is_cut_where_a_line_ended() {
+    use pdfcraft_export::ParagraphKind;
+    let body = [
+        "The moving papers set out the facts and the law in full, and the motion",
+        "should be granted as asked in the notice of motion, with the costs of the",
+    ];
+    let texts = |name: &str, next: &str| {
+        let mut lines = vec![
+            ("SUPREME COURT OF THE STATE OF NEW YORK", 12.0, 72.0, 72.0, false),
+            ("COUNTY OF NEW YORK", 12.0, 72.0, 86.0, false),
+            (name, 12.0, 72.0, 113.0, false),
+            (next, 12.0, 72.0, 127.0, false),
+            ("Plaintiff,", 12.0, 140.0, 141.0, false),
+            ("- against -", 12.0, 100.0, 156.0, false),
+            ("JANE ROE,", 12.0, 72.0, 170.0, false),
+            ("Index No. 123456", 12.0, 338.0, 113.0, false),
+            ("MOTION TO DISMISS", 12.0, 338.0, 141.0, false),
+        ];
+        lines.extend(body.iter().enumerate().map(|(i, text)| (*text, 12.0, 72.0, 314.0 + 14.0 * i as f64, false)));
+        let mut s = Session::new();
+        let id = s.open("cell.pdf", None, Arc::new(lines_pdf(&lines)), None).unwrap();
+        let page = s.get(id).unwrap().export_pages().remove(0);
+        page.blocks.iter().filter(|b| b.kind == ParagraphKind::CaptionColumn).map(|b| b.text.clone()).collect::<Vec<_>>()
+    };
+    let ended = texts("Marlowe Brookfield Supply", "LLC,");
+    assert!(ended.iter().any(|t| t == "Marlowe Brookfield Supply") && ended.iter().any(|t| t == "LLC,"), "{ended:?}");
+    let wrapped = texts("Marlowe Brookfield Supply Company and Sons", "Alder Partners,");
+    assert!(wrapped.iter().any(|t| t == "Marlowe Brookfield Supply Company and Sons Alder Partners,"), "{wrapped:?}");
+}
+
 /// A page with real visible text keeps its own text and formatting, and the structure the OCR
 /// reading gives a scan's paragraphs: a two-column caption's lines are the caption's columns, the
 /// large centred all-capitals line is a heading, the text under it is body text. Wherever the

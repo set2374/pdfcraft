@@ -86,6 +86,10 @@ pub struct Paragraph {
     /// Whether the paragraph is centred in the text column: set for the headings and point
     /// labels that stand there, which court papers centre, and for nothing else.
     pub centred: bool,
+    /// Whether, in a caption, the line before the paragraph's first one was ended by its writer: the
+    /// next word would have fitted on it, measured in its own column. A caller that otherwise keeps
+    /// a caption's block whole cuts it there.
+    pub after_line_end: bool,
 }
 
 /// A heading's line height relative to the body's: at least this much taller, which is the
@@ -1132,6 +1136,15 @@ impl Builder<'_> {
                 .reduce(|a, b| a.union(b))
                 .unwrap_or(self.rect);
             self.push(block, run_text(run), None, run);
+            // Only a line with a column of its own (text beside it) says whether it ended: a caption
+            // title's lines, with nothing beside them, have no measure to be judged by.
+            let ended_before =
+                start.checked_sub(1).and_then(|before| lines.get(before)).zip(run.first()).is_some_and(|(before, first)| {
+                    before.column.is_some() && first.top > before.top && room_for_next_word(before, first, self.frame)
+                });
+            if ended_before && let Some(paragraph) = self.out.last_mut() {
+                paragraph.after_line_end = true;
+            }
             start = index;
         }
     }
@@ -1186,7 +1199,7 @@ impl Builder<'_> {
         let bold = matches!(kind, ParagraphKind::SectionHeading { .. } | ParagraphKind::PointHeading { .. } | ParagraphKind::PointLabel);
         let heading = matches!(kind, ParagraphKind::SectionHeading { .. } | ParagraphKind::PointHeading { .. } | ParagraphKind::PointLabel);
         let centred = heading && lines.first().is_some_and(|line| self.frame.centred(line));
-        self.out.push(Paragraph { kind, text, number, bold, indent_left, indent_first, line_spacing, centred });
+        self.out.push(Paragraph { kind, text, number, bold, indent_left, indent_first, line_spacing, centred, after_line_end: false });
         self.rects.push(self.rect);
         self.members.push(lines.iter().map(|line| crate::page_layout::Rect::new(line.left, line.top, line.right, line.bottom)).collect());
         self.after_point_label = kind == ParagraphKind::PointLabel;
@@ -1842,6 +1855,31 @@ mod tests {
         rows.push(vec![word("Garden", at, at + 123.0, 232.0)]);
         let texts: Vec<String> = synthesize(&[region(RegionKind::Text, 0, rows)]).into_iter().map(|p| p.text).collect();
         assert!(texts.iter().any(|text| text == "Keepers for Harbor, and Willow Garden"), "{texts:?}");
+    }
+
+    /// In a caption's cell, a line with room for the next word ended: the paragraph that follows it
+    /// says so, whatever case the lines are set in, and a title with nothing beside it says nothing.
+    #[test]
+    fn a_cell_line_with_room_for_the_next_word_says_it_ended() {
+        let name = "MARLOWE BROOKFIELD SUPPLY COMPANY";
+        let regions = [
+            region(
+                RegionKind::CaptionColumn,
+                0,
+                vec![
+                    fitted(name, LEFT, LEFT + 230.0, 200.0),
+                    words_at("LLC,", LEFT, 216.0, BODY),
+                    words_at("REF ONE", LEFT + 292.0, 200.0, BODY),
+                    words_at("NOTICE OF THE", LEFT + 292.0, 216.0, BODY),
+                    words_at("MEETING", LEFT + 292.0, 232.0, BODY),
+                ],
+            ),
+            region(RegionKind::Text, 1, [260.0, 276.0, 292.0].iter().map(|top| words_at(BODY_LINE, LEFT, *top, BODY)).collect()),
+        ];
+        let paragraphs = synthesize(&regions);
+        let flag = |text: &str| paragraphs.iter().find(|p| p.text == text).map(|p| p.after_line_end);
+        assert_eq!(flag("LLC,"), Some(true), "{paragraphs:?}");
+        assert_eq!(flag("MEETING"), Some(false), "{paragraphs:?}");
     }
 
     /// A page whose body runs past the margin (a negative indent) shares its edge with its own lines,
