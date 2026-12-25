@@ -1808,14 +1808,14 @@ mod tests {
         rows.push(words_at("of the motion", LEFT, 148.0, BODY));
         let at = LEFT + 216.0;
         rows.push(vec![
-            word("Attorneys", at, at + 80.0, 200.0),
+            word("Keepers", at, at + 80.0, 200.0),
             word("for", at + 83.0, at + 100.0, 200.0),
             word("Harbor,", at + 103.0, LEFT + 442.0, 200.0),
         ]);
         rows.push(vec![word("and", at, at + 26.7, 216.0), word("Willow", at + 29.7, LEFT + 438.0, 216.0)]);
         rows.push(vec![word("Garden", at, at + 123.0, 232.0)]);
         let texts: Vec<String> = synthesize(&[region(RegionKind::Text, 0, rows)]).into_iter().map(|p| p.text).collect();
-        assert!(texts.iter().any(|text| text == "Attorneys for Harbor, and Willow Garden"), "{texts:?}");
+        assert!(texts.iter().any(|text| text == "Keepers for Harbor, and Willow Garden"), "{texts:?}");
     }
 
     /// The lines of a justified block quotation, set in from both margins, all end at one edge: that
