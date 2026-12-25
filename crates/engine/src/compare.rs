@@ -588,6 +588,7 @@ fn native_blocks(
     let pieces: Vec<Piece> = rows.into_iter().flatten().collect();
     let reading = (pieces.len() <= MAX_CLASSIFIED_ROWS).then(|| read_pieces(&pieces, info, visible_rect, document_edges));
     let placed = |at: usize| reading.as_ref().and_then(|r| r.placed.get(at).copied().flatten().map(|(p, first)| (p, first, r)));
+    pdfcraft_ocr::trace_line(format_args!("native rows={} synthesized={}", pieces.len(), reading.is_some()));
     let mut out: Vec<Cut> = Vec::with_capacity(text.len());
     let mut at = 0usize;
     for (b, &count) in text.iter().zip(&counts) {
@@ -620,6 +621,7 @@ fn native_blocks(
             cuts.push(count);
             groups = cuts.windows(2).filter_map(|pair| Some((*pair.first()?, *pair.get(1)?))).collect();
         }
+        trace_block(b, pieces.get(at..at + count).unwrap_or_default(), at, reading.as_ref(), visible_rect, &groups);
         let whole = groups.len() <= 1;
         for (from, to) in groups {
             let own = pieces.get(at + from..at + to).unwrap_or_default();
@@ -706,6 +708,40 @@ fn native_blocks(
         at += count;
     }
     link_runs(out)
+}
+
+/// TEMPORARY diagnostic: a block's rows, what the synthesizer made of each, and where it was cut.
+/// Row boxes are given as the synthesizer reads them (top left, y down).
+fn trace_block(
+    b: &pdfcraft_edit::TextBlock,
+    rows: &[Piece],
+    at: usize,
+    reading: Option<&Reading>,
+    visible_rect: &dyn Fn([f64; 4]) -> [f64; 4],
+    groups: &[(usize, usize)],
+) {
+    if !pdfcraft_ocr::trace_on() {
+        return;
+    }
+    let outcome = if groups.len() > 1 { "CUT" } else { "JOINED" };
+    pdfcraft_ocr::trace_line(format_args!("block rows={} standalone={} {outcome} groups={groups:?}", rows.len(), b.standalone));
+    for (row, piece) in rows.iter().enumerate() {
+        let r = visible_rect(piece.rect);
+        let found = reading.and_then(|reading| {
+            let (id, first) = reading.placed.get(at + row).copied().flatten()?;
+            let (paragraph, _, members) = reading.paragraphs.get(id)?;
+            let top = |y: f64| reading.page_height - y;
+            Some((top(r[3]), top(r[1]), id, first, paragraph.kind, paragraph.decided_break, members.len()))
+        });
+        match found {
+            Some((top, bottom, id, first, kind, after_line_end, lines)) => pdfcraft_ocr::trace_line(format_args!(
+                "  row={row} box=({:.2},{top:.2},{:.2},{bottom:.2}) paragraph={id} first_line={first} kind={kind:?} \
+                 decided_break={after_line_end} paragraph_lines={lines} text={:?}",
+                r[0], r[2], piece.text
+            )),
+            None => pdfcraft_ocr::trace_line(format_args!("  row={row} user_rect={:?} paragraph=none text={:?}", piece.rect, piece.text)),
+        }
+    }
 }
 
 /// A block of a text page as `native_blocks` cut it, and the boxes of its first and last rows.
@@ -829,6 +865,8 @@ impl crate::Document {
                 // which is not part of the paper, so only the invisible blocks are exported.
                 let text: Vec<pdfcraft_edit::TextBlock> =
                     text.into_iter().filter(|b| if ocr { b.invisible } else { !(incidental && b.invisible && reads_a_picture(b)) }).collect();
+                pdfcraft_ocr::trace_page(i);
+                pdfcraft_ocr::trace_line(format_args!("page ocr={ocr} blocks={} edges={edges:?}", text.len()));
                 let blocks = if ocr {
                     synthesized_page(&text, info, &visible_rect, unit)
                 } else {

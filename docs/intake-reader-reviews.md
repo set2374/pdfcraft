@@ -1158,3 +1158,22 @@ Root-Cause Review:
 - Fix strategy: one source answers, and the stand-in applies only when it has none.
 - Regression test: the case-change and past-edge unit test fixtures.
 - Blast radius: a short line under an edge that three lines of its stack share, or the document's pages share, is now measured against it and can join where the column's share used to cut it.
+
+## Temporary diagnostic: the continue and cut decisions (not for merge)
+
+Reuse Review:
+- Need: the measured values behind each join and cut on a real page, which the output document does not show.
+- Search: crates/ocr/src/synthesis.rs:885 crates/engine/src/compare.rs:565 crates/export/src/layout.rs:732 crates/engine/src/ocr.rs:648 (the nearest environment switch), and grep for stderr writes in the three crates; installed dependencies read in crates/ocr/Cargo.toml and crates/export/Cargo.toml (no logging library among them).
+- Native option: none of the three crates has a log of its decisions; the standard library's environment read and stderr writer are used.
+- Gap: the values live in private structures of the synthesizer and are gone once the document is written.
+- Decision: write new, a switch read once and print calls, on a throwaway branch.
+- Duplication check: no other trace of these decisions exists, and the branch is dropped after the measurement.
+
+Root-Cause Review:
+- Symptom: two cuts and joins on measured pages stayed as they were after two source changes built on reasoning from the code alone.
+- Root cause: the source of the class is not yet established, because the values each decision is made from were never observed on the live path.
+- Evidence: the measured results before and after those two changes are identical.
+- Scope: the class of join and cut decisions in the synthesizer, the engine and the caption table; nothing else.
+- Fix strategy: observe the source values first, then change the invariant that is shown to be wrong.
+- Regression test: none, this changes no behaviour and no fixture or unit test output; the branch is not merged.
+- Blast radius: with the switch unset the output is the same; with it set, page text goes to stderr on the machine that runs it.

@@ -134,6 +134,29 @@ const MODEST_INDENT: f32 = 3.5;
 const MAX_INDENT: f32 = 8.0;
 const TITLE_WIDTH: f32 = 0.7;
 
+/// TEMPORARY diagnostic: whether `PDFCRAFT_TRACE_CONTINUES=1` was set, read once.
+pub fn trace_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PDFCRAFT_TRACE_CONTINUES").is_some_and(|value| value.to_str() == Some("1")))
+}
+
+static TRACE_PAGE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// TEMPORARY diagnostic: the page (from 1) the lines that follow are about.
+pub fn trace_page(index: usize) {
+    TRACE_PAGE.store(index.saturating_add(1), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// TEMPORARY diagnostic: one line on stderr, when the switch is on.
+pub fn trace_line(line: std::fmt::Arguments<'_>) {
+    if trace_on() {
+        use std::io::Write as _;
+        let page = TRACE_PAGE.load(std::sync::atomic::Ordering::Relaxed);
+        // A diagnostic that cannot be written is dropped.
+        writeln!(std::io::stderr(), "TRACE p{page} {line}").ok();
+    }
+}
+
 /// Synthesizes `regions` — one page's, or a document's in reading order — into paragraphs.
 pub fn synthesize(regions: &[Region]) -> Vec<Paragraph> {
     synthesize_with_rects(regions).into_iter().map(|(paragraph, _)| paragraph).collect()
@@ -168,6 +191,7 @@ pub fn synthesize_with_edges(
     let mut frame = Frame::of(&ordered, &lines);
     frame.document_edges = document_edges.to_vec();
     mark_page_lines(&ordered, &mut lines, &frame);
+    trace::frame(&frame);
     let mut builder = Builder {
         frame: &frame,
         rect: crate::page_layout::Rect::new(0.0, 0.0, 0.0, 0.0),
@@ -849,6 +873,12 @@ fn returns_to_hang(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) 
 
 /// Whether `line` continues the paragraph `prev` belongs to.
 fn continues(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> bool {
+    let result = continues_rule(first, prev, line, frame);
+    trace::pair(first, prev, line, frame, result);
+    result
+}
+
+fn continues_rule(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> bool {
     // A paragraph does not change from a line set wholly in bold to one with no bold in it at a
     // line break: the bold line is a heading and the line under it opens the text it heads, however
     // near it stands, however little it is indented, and however far the heading runs.
@@ -1170,6 +1200,7 @@ impl Builder<'_> {
                 }
                 _ => None,
             };
+            trace::caption(lines, start, index, continued == Some(true), self.frame);
             if continued == Some(true) {
                 continue;
             }
@@ -1183,6 +1214,7 @@ impl Builder<'_> {
             if let Some(paragraph) = self.out.last_mut() {
                 paragraph.decided_break = decided_break;
             }
+            trace::caption_paragraph(self.out.len().saturating_sub(1), decided_break);
             // Where the lines are not judged, only a line with a column of its own (text beside it)
             // says whether it ended: a title with nothing beside it has no measure to be judged by.
             decided_break = continued == Some(false)
@@ -1250,6 +1282,7 @@ impl Builder<'_> {
         self.rects.push(self.rect);
         self.members.push(lines.iter().map(|line| crate::page_layout::Rect::new(line.left, line.top, line.right, line.bottom)).collect());
         self.after_point_label = kind == ParagraphKind::PointLabel;
+        trace::paragraph(self.out.len().saturating_sub(1), kind, lines);
     }
 }
 
@@ -1324,6 +1357,165 @@ fn letter_points(paragraphs: &mut [Paragraph]) {
             *letter = (b'A' + (next % 26) as u8) as char;
             next += 1;
         }
+    }
+}
+
+/// TEMPORARY diagnostic: what each decision of the synthesizer was made from.
+mod trace {
+    use super::{
+        EDGE_SHARE, Frame, LINE_GAP, PITCH_SHARE, ParagraphKind, Placed, Role, capitals_line, capitals_word, close, ended, ends_sentence,
+        font_agrees, opens_item, opens_paragraph, returns_to_hang, role_of, room_for_next_word, steps_left, trace_line, trace_on, wrapped_into,
+    };
+
+    pub(super) fn frame(frame: &Frame) {
+        trace_line(format_args!(
+            "frame left={:.2} right={:.2} body_height={:.2} pitch={:.2} document_edges={:?}",
+            frame.left, frame.right, frame.body_height, frame.pitch, frame.document_edges
+        ));
+    }
+
+    fn line_facts(name: &str, line: &Placed) {
+        let measure = |value: Option<f32>| value.map_or_else(|| "unknown".to_string(), |v| format!("{v:.2}"));
+        trace_line(format_args!(
+            "  {name} box=({:.2},{:.2},{:.2},{:.2}) first_word={} word_space={} column={:?} stack_right={:?} blank_above={} \
+             at_neighbour_edge={} all_bold={} any_bold={} text={:?}",
+            line.left,
+            line.top,
+            line.right,
+            line.bottom,
+            measure(line.first_word),
+            measure(line.word_space),
+            line.column,
+            line.stack_right,
+            line.blank_above,
+            line.at_neighbour_edge,
+            line.all_bold,
+            line.any_bold,
+            line.text
+        ));
+    }
+
+    /// The edges `room_for_next_word` chooses among, and the one it takes.
+    fn room(prev: &Placed, line: &Placed, frame: &Frame) {
+        let space = prev.word_space.unwrap_or(0.25 * prev.height());
+        let tolerance = EDGE_SHARE * frame.body_height;
+        let right = prev
+            .column
+            .map(|(_, right)| right)
+            .or(prev.stack_right)
+            .into_iter()
+            .chain([frame.right])
+            .chain(frame.document_edges.iter().copied())
+            .filter(|edge| *edge >= prev.right - tolerance)
+            .reduce(f32::min)
+            .unwrap_or(frame.right);
+        trace_line(format_args!(
+            "  room column_right={:?} stack_right={:?} page_right={:.2} document={:?} tolerance={tolerance:.2} chosen={right:.2} \
+             room={:.2} needs={:?} space={space:.2}",
+            prev.column.map(|(_, right)| right),
+            prev.stack_right,
+            frame.right,
+            frame.document_edges,
+            right - prev.right,
+            line.first_word.map(|word| word + space),
+        ));
+    }
+
+    fn arm(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame) -> &'static str {
+        if prev.all_bold && !line.any_bold {
+            return "bold-line-then-plain";
+        }
+        let (prev_role, line_role) = (role_of(prev, frame), role_of(line, frame));
+        let heading_like = |role: Role| matches!(role, Role::Heading | Role::Label);
+        if matches!(role_of(first, frame), Role::Plain | Role::Numbered(_))
+            && (heading_like(line_role) || heading_like(prev_role))
+            && matches!(line_role, Role::Plain | Role::Heading | Role::Label)
+            && !(line.all_bold && !prev.any_bold)
+            && wrapped_into(prev, line, frame)
+        {
+            return "capitals-inside-body";
+        }
+        match (prev_role, line_role) {
+            (Role::Numbered(_) | Role::Plain, Role::Plain) => "body",
+            (Role::Heading | Role::Label, Role::Plain) => "heading-last-word",
+            (Role::Heading | Role::Label, Role::Heading | Role::Label) => "heading-wrap",
+            _ => "other-never-joins",
+        }
+    }
+
+    pub(super) fn pair(first: &Placed, prev: &Placed, line: &Placed, frame: &Frame, result: bool) {
+        if !trace_on() {
+            return;
+        }
+        let word = |text: &str, last: bool| {
+            let mut words = text.split_whitespace();
+            if last { words.next_back().unwrap_or_default().to_string() } else { words.next().unwrap_or_default().to_string() }
+        };
+        trace_line(format_args!(
+            "pair prev_last={:?} line_first={:?} first_line_first={:?} arm={} result={}",
+            word(&prev.text, true),
+            word(&line.text, false),
+            word(&first.text, false),
+            arm(first, prev, line, frame),
+            if result { "JOIN" } else { "CUT" }
+        ));
+        line_facts("prev", prev);
+        line_facts("line", line);
+        room(prev, line, frame);
+        trace_line(format_args!(
+            "  short={} room_for_next_word={} ended={} close={} opens_paragraph={} opens_item={} returns_to_hang={} steps_left={}",
+            frame.short(prev),
+            room_for_next_word(prev, line, frame),
+            ended(prev, line, frame),
+            close(prev, line, frame),
+            opens_paragraph(prev, line, frame),
+            opens_item(first, prev, line, frame),
+            returns_to_hang(first, prev, line, frame),
+            steps_left(first, prev, line, frame),
+        ));
+        trace_line(format_args!(
+            "  roles first={:?} prev={:?} line={:?} wrapped_into={} ends_sentence={} font_agrees={} capitals_prev={} capitals_line={} \
+             capitals_word={} gap={:.2} max_gap={:.2} top_step={:.2} max_step={:.2}",
+            role_of(first, frame),
+            role_of(prev, frame),
+            role_of(line, frame),
+            wrapped_into(prev, line, frame),
+            ends_sentence(&prev.text),
+            font_agrees(prev.height(), line.height()),
+            capitals_line(&prev.text),
+            capitals_line(&line.text),
+            capitals_word(&line.text),
+            line.top - prev.bottom,
+            LINE_GAP * line.height(),
+            line.top - prev.top,
+            PITCH_SHARE * frame.pitch,
+        ));
+    }
+
+    pub(super) fn caption(lines: &[Placed], start: usize, index: usize, continued: bool, frame: &Frame) {
+        let prev = index.checked_sub(1).and_then(|before| lines.get(before));
+        let (Some(first), Some(prev), Some(line)) = (lines.get(start), prev, lines.get(index)) else { return };
+        let evaluated = matches!(role_of(first, frame), Role::Plain | Role::Numbered(_));
+        trace_line(format_args!(
+            "caption step continues_evaluated={evaluated} first_role={:?} continued={continued} prev={:?} line={:?}",
+            role_of(first, frame),
+            prev.text,
+            line.text
+        ));
+        if !evaluated {
+            line_facts("prev", prev);
+            line_facts("line", line);
+            room(prev, line, frame);
+        }
+    }
+
+    pub(super) fn caption_paragraph(id: usize, ended_before: bool) {
+        trace_line(format_args!("caption paragraph id={id} decided_break={ended_before}"));
+    }
+
+    pub(super) fn paragraph(id: usize, kind: ParagraphKind, lines: &[Placed]) {
+        let text: Vec<&str> = lines.iter().map(|line| line.text.as_str()).collect();
+        trace_line(format_args!("paragraph id={id} kind={kind:?} lines={text:?}"));
     }
 }
 

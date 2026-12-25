@@ -694,6 +694,7 @@ fn caption_table(blocks: &[Block]) -> Option<(Table, Vec<usize>)> {
         _ => false,
     })? + 1;
     let (left, right) = cells.split_at(split);
+    pdfcraft_ocr::trace_line(format_args!("caption table cells={} left={} right={}", cells.len(), left.len(), right.len()));
     let cell = |side: &[(usize, &Block)]| {
         let first = side.first().map(|(_, b)| *b)?;
         Some(Cell {
@@ -734,6 +735,7 @@ fn caption_lines(side: &[(usize, &Block)]) -> String {
     for (_, b) in side {
         let b: &Block = b;
         let text = b.text.trim();
+        trace_cell_row(lines.last().map(|(_, prev)| *prev), b, text);
         match lines.last_mut() {
             Some((line, prev)) if prev.paragraph.is_some() && prev.paragraph == b.paragraph && !super::flow::on_one_line(prev.rect, b.rect) => {
                 if line.ends_with('-') {
@@ -755,6 +757,27 @@ fn caption_lines(side: &[(usize, &Block)]) -> String {
         }
     }
     lines.into_iter().map(|(line, _)| line).collect::<Vec<_>>().join("\n")
+}
+
+/// TEMPORARY diagnostic: how [`caption_lines`] takes `b` after `prev`.
+fn trace_cell_row(prev: Option<&Block>, b: &Block, text: &str) {
+    if !pdfcraft_ocr::trace_on() {
+        return;
+    }
+    let decision = match prev {
+        Some(prev) if prev.paragraph.is_some() && prev.paragraph == b.paragraph && !super::flow::on_one_line(prev.rect, b.rect) => {
+            "JOINED as wrap (same paragraph)"
+        }
+        Some(prev) if prev.order == b.order && super::flow::on_one_line(prev.rect, b.rect) => "JOINED on one line",
+        _ => "NEW line",
+    };
+    pdfcraft_ocr::trace_line(format_args!(
+        "  cell row {decision} paragraph={:?} order={} rect={:?} prev_paragraph={:?} text={text:?}",
+        b.paragraph,
+        b.order,
+        b.rect,
+        prev.map(|prev| prev.paragraph)
+    ));
 }
 
 /// The dominant text rotation on `page` (in degrees, counterclockwise), weighted by character
@@ -877,6 +900,7 @@ pub(crate) fn items_filtered(pages: &[Page], keep_image: impl Fn(&Page, &Image) 
         if i > 0 {
             out.push(Item::PageBreak);
         }
+        pdfcraft_ocr::trace_page(i);
         let (tables, mut consumed) = tables(&p.blocks, &p.rules);
         let caption = caption_table(&p.blocks).filter(|(_, used)| used.iter().all(|i| !consumed.get(*i).copied().unwrap_or(true)));
         for i in caption.iter().flat_map(|(_, used)| used) {

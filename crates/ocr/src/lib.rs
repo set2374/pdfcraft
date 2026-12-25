@@ -44,6 +44,7 @@ pub use pdfcraft_fonts::TextPlan;
 pub use pdfcraft_fonts::helvetica_width;
 pub use synthesis::{
     BULLETS, Decimal, Paragraph, ParagraphKind, is_item_marker, synthesize, synthesize_with_edges, synthesize_with_lines, synthesize_with_rects,
+    trace_line, trace_on, trace_page,
 };
 
 /// Hard cap on either side of an image any code in this crate will touch, in pixels; larger
