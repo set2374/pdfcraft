@@ -1158,3 +1158,22 @@ Root-Cause Review:
 - Fix strategy: one source answers, and the stand-in applies only when it has none.
 - Regression test: the case-change and past-edge unit test fixtures.
 - Blast radius: a short line under an edge that three lines of its stack share, or the document's pages share, is now measured against it and can join where the column's share used to cut it.
+
+## Two ends alone do not set a page's margin
+
+Reuse Review:
+- Need: the right edge of a page none of whose lines fill its column.
+- Search: crates/ocr/src/synthesis.rs:563 (the page frame and its column edge), crates/engine/src/compare.rs:466 (document edges), and installed dependencies in crates/ocr/Cargo.toml.
+- Native option: the column edge and the document edges the engine already collects.
+- Gap: the page's edge was taken from any two ends and never checked against the document.
+- Decision: extend the frame's edge with that check.
+- Duplication check: no new collection of edges.
+
+Root-Cause Review:
+- Symptom: a capitals name line joined the address line under it.
+- Root cause: the page's edge source accepted the outermost pair of ends, which unrelated lines reach by chance, so a place short of the margin was treated as the margin.
+- Evidence: measured values give a page edge short of the margin the other pages share, on a page with no full line.
+- Scope: the class of pages whose edge only two lines reach while the document shares one further out. A page with three lines at its edge, or with no further document edge, is as before.
+- Fix strategy: confirm the edge at its source and take the document's where it is not confirmed.
+- Regression test: a unit test fixture of such a page with a shared margin.
+- Blast radius: centring and title width on such a page are judged against the wider column; a narrow page whose edge two lines reach now measures to the document's margin.

@@ -165,8 +165,7 @@ pub fn synthesize_with_edges(
     let mut ordered: Vec<&Region> = regions.iter().collect();
     ordered.sort_by_key(|region| region.order);
     let mut lines: Vec<Vec<Placed>> = ordered.iter().map(|region| placed_lines(&region.lines)).collect();
-    let mut frame = Frame::of(&ordered, &lines);
-    frame.document_edges = document_edges.to_vec();
+    let frame = Frame::of(&ordered, &lines, document_edges);
     mark_page_lines(&ordered, &mut lines, &frame);
     let mut builder = Builder {
         frame: &frame,
@@ -560,7 +559,7 @@ struct Frame {
 impl Frame {
     /// The frame of `regions`, from the text regions' lines where there are any (a signature or
     /// caption block can sit indented, and a header or footer need not sit in the column at all).
-    fn of(regions: &[&Region], lines: &[Vec<Placed>]) -> Frame {
+    fn of(regions: &[&Region], lines: &[Vec<Placed>], document_edges: &[f32]) -> Frame {
         let mut body: Vec<&Placed> = Vec::new();
         let mut other: Vec<&Placed> = Vec::new();
         let mut steps: Vec<f32> = Vec::new();
@@ -590,9 +589,9 @@ impl Frame {
         Frame {
             body_height,
             left: column_edge(measured.iter().map(|line| line.left).collect(), tolerance, true),
-            right: column_edge(measured.iter().map(|line| line.right).collect(), tolerance, false),
+            right: page_right(measured.iter().map(|line| line.right).collect(), document_edges, tolerance),
             pitch,
-            document_edges: Vec::new(),
+            document_edges: document_edges.to_vec(),
         }
     }
 
@@ -636,6 +635,19 @@ const EDGE_SHARE: f32 = 0.5;
 fn column_edge(edges: Vec<f32>, tolerance: f32, lowest: bool) -> f32 {
     let outermost = edges.iter().copied().reduce(if lowest { f32::min } else { f32::max });
     shared_edge(edges, tolerance, lowest).or(outermost).unwrap_or(0.0)
+}
+
+/// The right edge of the page's column: [`column_edge`] of its lines' ends, where three lines end
+/// there or the document shares it. Two lines may end together by chance, on a page none of whose
+/// text fills the column: there the edge is the nearest the document's pages share at or past them.
+/// With no such edge the page's own stands, the only evidence there is.
+fn page_right(rights: Vec<f32>, document_edges: &[f32], tolerance: f32) -> f32 {
+    let own = column_edge(rights.clone(), tolerance, false);
+    let at_own = |edge: &&f32| (**edge - own).abs() <= tolerance;
+    if rights.iter().filter(at_own).count() >= 3 || document_edges.iter().any(|edge| at_own(&edge)) {
+        return own;
+    }
+    document_edges.iter().copied().filter(|edge| *edge > own).reduce(f32::min).unwrap_or(own)
 }
 
 /// The outermost edge that a second line also stands at, within `tolerance` (the lowest for a left
@@ -2006,6 +2018,24 @@ mod tests {
         rows.push(fitted("HARBOR WILLOW KEEPERS", left, edge + 10.0, 180.0));
         rows.push(words_at("400 Garden Court", left, 196.0, BODY));
         let texts: Vec<String> = synthesize(&[region(RegionKind::Text, 0, rows)]).into_iter().map(|p| p.text).collect();
+        assert!(texts.iter().any(|text| text == "HARBOR WILLOW KEEPERS"), "{texts:?}");
+        assert!(texts.iter().any(|text| text == "400 Garden Court"), "{texts:?}");
+    }
+
+    /// A page none of whose text fills the column (an indented block, a block of short lines) has no
+    /// margin of its own to show: two ends that fall together short of it are chance, and a line is
+    /// measured against the margin the document's other pages share.
+    #[test]
+    fn a_page_that_fills_no_line_takes_the_documents_margin() {
+        let left = LEFT + 207.0;
+        let mut rows: Vec<Vec<Word>> =
+            [100.0, 116.0, 132.0, 148.0, 164.0].iter().map(|top| fitted(BODY_LINE, LEFT + 72.0, LEFT + 378.0, *top)).collect();
+        rows.push(fitted("HARBOR WILLOW KEEPERS", left, LEFT + 388.0, 196.0));
+        rows.push(words_at("400 Garden Court", left, 212.0, BODY));
+        rows.push(fitted("Meadow Town", left, LEFT + 404.0, 244.0));
+        rows.push(fitted("Orchard Lane", left, LEFT + 408.0, 276.0));
+        let regions = [region(RegionKind::Text, 0, rows)];
+        let texts: Vec<String> = synthesize_with_edges(&regions, &[LEFT + 423.0]).into_iter().map(|(p, _, _)| p.text).collect();
         assert!(texts.iter().any(|text| text == "HARBOR WILLOW KEEPERS"), "{texts:?}");
         assert!(texts.iter().any(|text| text == "400 Garden Court"), "{texts:?}");
     }
