@@ -1177,3 +1177,22 @@ Root-Cause Review:
 - Fix strategy: confirm the edge at its source and take the document's where it is not confirmed.
 - Regression test: a unit test fixture of such a page with a shared margin.
 - Blast radius: centring and title width on such a page are judged against the wider column; a narrow page whose edge two lines reach now measures to the document's margin.
+
+## Every stack of a cell takes the cell's edge
+
+Reuse Review:
+- Need: a right edge for a stack of a ruled-less cell that has no text beside its own rows.
+- Search: crates/ocr/src/synthesis.rs:381 (column marking) and the cell edge below it, and installed dependencies in crates/ocr/Cargo.toml.
+- Native option: the column bound and cell edge already found for another stack of the same cell.
+- Gap: each stack was bounded only by text on its own rows.
+- Decision: extend column marking so that stacks of one cell share the bound.
+- Duplication check: the cell edge is still found in one function.
+
+Root-Cause Review:
+- Symptom: a name wrapped low in a cell was cut at every line.
+- Root cause: the source of a column was the stack of lines, while the edge belongs to the cell; a blank line or a centred line splits the cell, and only the stack level with the text beside had a bound.
+- Evidence: measured values from an invented file show the upper stack bounded at the cell edge and the lower one with no column, measured to the page margin.
+- Scope: the class of cells in several stacks with text beside one of them. A cell with nothing beside any stack keeps the page edge.
+- Fix strategy: give the bound to the source structure it belongs to, limited by the lines that cross the gutter.
+- Regression test: a unit test fixture of such a cell, with a line that had room as the counterexample and the lines set right and centred kept apart.
+- Blast radius: lines at the margin above or below a two-column block, with no full line between, are now measured against its gutter and can join where they were cut.

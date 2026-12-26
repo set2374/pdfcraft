@@ -375,9 +375,11 @@ fn mark_page_lines(ordered: &[&Region], lines: &mut [Vec<Placed>], frame: &Frame
 /// beside it, the nearest line, not in the stack, that shares rows with it and starts at or past its
 /// rightmost line, begins past the column's edge by a gutter the page does not draw, so it only bounds
 /// the edge: it stands for it where the cell's own lines show none. A line's own right edge cannot
-/// say where its column ends (two ragged lines that happen to end together are no edge). A stack with
-/// nothing beside it (an address block, a body paragraph) is open page up to the page's column, and is
-/// judged against it as before.
+/// say where its column ends (two ragged lines that happen to end together are no edge). A cell holds
+/// several stacks (a blank line, a centred line between them), and text need stand beside only one of
+/// them: a stack with none on its own rows takes the bound of its cell ([`same_cell`]). A stack in no
+/// such cell (an address block, a body paragraph) is open page up to the page's column, and is judged
+/// against it as before.
 fn mark_columns(lines: &mut [Placed], frame: &Frame) {
     if lines.len() > MAX_COLUMN_LINES {
         return;
@@ -421,8 +423,10 @@ fn mark_columns(lines: &mut [Placed], frame: &Frame) {
         columns.entry(root(&stack, at)).or_default().push(at);
     }
     let tolerance = EDGE_SHARE * frame.body_height;
-    for members in columns.values().filter(|members| members.len() >= 2) {
-        let column = {
+    let stacks: Vec<(&Vec<usize>, Option<f32>, Option<f32>)> = columns
+        .values()
+        .filter(|members| members.len() >= 2)
+        .map(|members| {
             let stacked: Vec<&Placed> = members.iter().filter_map(|at| lines.get(*at)).collect();
             let lefts: Vec<f32> = stacked.iter().map(|line| line.left).collect();
             let left = shared_edge(lefts.clone(), tolerance, true).or_else(|| lefts.iter().copied().reduce(f32::min));
@@ -444,8 +448,14 @@ fn mark_columns(lines: &mut [Placed], frame: &Frame) {
                 })
                 .map(|line| line.left)
                 .reduce(f32::min);
-            left.zip(beside).map(|(left, beside)| (left, cell_edge(lines, members, (left, beside), tolerance).unwrap_or(beside)))
-        };
+            (members, left, beside)
+        })
+        .collect();
+    for &(members, left, beside) in &stacks {
+        let column = left.and_then(|left| {
+            let beside = beside.or_else(|| same_cell(lines, &stacks, members, left, tolerance))?;
+            Some((left, cell_edge(lines, members, (left, beside), tolerance).unwrap_or(beside)))
+        });
         let stack_right = (members.len() >= 3)
             .then(|| three_share(members.iter().filter_map(|at| lines.get(*at)).map(|line| line.right).collect(), tolerance))
             .flatten();
@@ -456,6 +466,31 @@ fn mark_columns(lines: &mut [Placed], frame: &Frame) {
             }
         }
     }
+}
+
+/// Where the text begins beside the cell that the stack `members`, starting at `left`, is part of:
+/// another stack of `stacks` starting at that edge has text beside it, and no line between the two
+/// crosses the gutter that text leaves, which the stack's own lines stay short of.
+fn same_cell(lines: &[Placed], stacks: &[(&Vec<usize>, Option<f32>, Option<f32>)], members: &[usize], left: f32, tolerance: f32) -> Option<f32> {
+    let extent = |members: &[usize]| {
+        let own = || members.iter().filter_map(|at| lines.get(*at));
+        own().map(|line| line.top).reduce(f32::min).zip(own().map(|line| line.bottom).reduce(f32::max))
+    };
+    let (top, bottom) = extent(members)?;
+    let reach = members.iter().filter_map(|at| lines.get(*at)).map(|line| line.right).reduce(f32::max)?;
+    stacks
+        .iter()
+        .filter_map(|&(other, other_left, beside)| {
+            let beside = beside.filter(|beside| reach <= *beside && other_left.is_some_and(|edge| (edge - left).abs() <= tolerance))?;
+            let (other_top, other_bottom) = extent(other)?;
+            let (from, to) = (bottom.min(other_bottom), top.max(other_top));
+            let crossed = lines.iter().any(|line| {
+                let middle = (line.top + line.bottom) / 2.0;
+                middle > from && middle < to && line.left < beside && line.right > beside + tolerance
+            });
+            (!crossed).then_some(beside)
+        })
+        .reduce(f32::min)
 }
 
 /// The right edge the text of one cell shows: the cell of the stack `members`, between the column's
@@ -2038,6 +2073,39 @@ mod tests {
         let texts: Vec<String> = synthesize_with_edges(&regions, &[LEFT + 423.0]).into_iter().map(|(p, _, _)| p.text).collect();
         assert!(texts.iter().any(|text| text == "HARBOR WILLOW KEEPERS"), "{texts:?}");
         assert!(texts.iter().any(|text| text == "400 Garden Court"), "{texts:?}");
+    }
+
+    /// A cell without a ruled border, its names apart from each other with lines set right and centred
+    /// between them, and text beside its first line only: every name is measured against the cell's edge,
+    /// which the lines set right show. A line with room for the next word there still ended.
+    #[test]
+    fn every_stack_of_a_cell_takes_the_cells_edge() {
+        let edge = LEFT + 220.0;
+        let at = LEFT + 5.0;
+        let cell = |first: f32| {
+            let rows = vec![
+                fitted("SUPREME ORCHARD OF THE HARBOR AND THE LANTERN", LEFT, LEFT + 320.0, 100.0),
+                fitted("BRIDGEWATER ASH GLEN LANTERN", at, edge - 10.0, 126.0),
+                fitted("MEADOW HOLLOW,", at, LEFT + 110.0, 142.0),
+                fitted("Keepers,", edge - 45.0, edge, 168.0),
+                fitted("-and-", LEFT + 90.0, LEFT + 130.0, 194.0),
+                fitted("GLEN VALE OAK CEDAR PINE CEDAR", at, first, 220.0),
+                fitted("GLEN PINE BIRCH MEADOW LLC and", at, edge - 18.0, 236.0),
+                fitted("MOSS LARK GLEN INC.,", at, edge - 90.0, 252.0),
+                fitted("Meadows.", edge - 60.0, edge, 278.0),
+                words_at("REF 12345", edge + 11.0, 126.0, BODY),
+            ];
+            let body = [320.0, 336.0, 352.0].iter().map(|top| words_at(BODY_LINE, LEFT, *top, BODY)).collect();
+            let regions = [region(RegionKind::Text, 0, rows), region(RegionKind::Text, 1, body)];
+            synthesize(&regions).into_iter().map(|p| p.text).collect::<Vec<_>>()
+        };
+        let wrapped = cell(edge - 10.0);
+        let name = "GLEN VALE OAK CEDAR PINE CEDAR GLEN PINE BIRCH MEADOW LLC and MOSS LARK GLEN INC.,";
+        for text in ["BRIDGEWATER ASH GLEN LANTERN MEADOW HOLLOW,", "Keepers,", "-and-", name, "Meadows."] {
+            assert!(wrapped.iter().any(|found| found == text), "{text}: {wrapped:?}");
+        }
+        let ended = cell(LEFT + 100.0);
+        assert!(ended.iter().any(|text| text == "GLEN VALE OAK CEDAR PINE CEDAR"), "{ended:?}");
     }
 
     /// A page whose body runs past the margin (a negative indent) shares its edge with its own lines,
